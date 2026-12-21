@@ -4,20 +4,40 @@
 #include <time.h>
 #include "esp_err.h"
 
+typedef enum {
+    STORAGE_SD_CHECKING,
+    STORAGE_SD_NO_RESPONSE,
+    STORAGE_SD_REMOVED,
+    STORAGE_SD_PROBE_FAILED,
+    STORAGE_SD_MOUNT_FAILED,
+    STORAGE_SD_UNSUPPORTED,
+    STORAGE_SD_READY,
+} storage_sd_state_t;
+
+typedef enum {
+    STORAGE_COLLECTION_UNKNOWN,
+    STORAGE_COLLECTION_EMPTY,
+    STORAGE_COLLECTION_ARTIFACTS,
+} storage_collection_t;
+
 typedef struct {
-    esp_err_t mount;
-    esp_err_t space;
+    storage_sd_state_t state;
+    storage_collection_t collection;
+    esp_err_t error;
     esp_err_t write;
     esp_err_t read;
     esp_err_t cleanup;
     uint64_t total_bytes;
     uint64_t free_bytes;
-} storage_sd_result_t;
+    uint64_t attachment; // Zero means there is no confirmed card connection.
+    bool read_only;
+    bool busy;
+} storage_sd_snapshot_t;
 
-// Start and poll the diagnostic check from the main task after worker
-// initialization. The storage worker owns the mount and file.
+// Main task only. The storage worker owns all SDMMC and filesystem operations.
+void storage_sd_update(void);
+storage_sd_snapshot_t storage_sd_snapshot(void);
 esp_err_t storage_sd_start(bool write_test);
-bool storage_sd_poll(storage_sd_result_t *result);
 
 esp_err_t storage_rtc_checkpoint_read(time_t *utc);
 esp_err_t storage_rtc_checkpoint_save(time_t utc);

@@ -51,6 +51,8 @@ static app_state_t locked_state(const app_session_t *session, uint64_t now_ms)
         return APP_STATE_NO_CARD;
     case APP_MEDIA_EMPTY:
         return APP_STATE_NEW_COLLECTION;
+    case APP_MEDIA_EXISTING:
+        return APP_STATE_COLLECTION_DETECTED;
     case APP_MEDIA_REGISTERED:
         return retry_active(session, now_ms) ? APP_STATE_RETRY_DELAY : APP_STATE_LOCKED;
     case APP_MEDIA_UNREGISTERED:
@@ -156,6 +158,7 @@ static bool is_worker_event(app_event_kind_t kind)
 {
     switch (kind) {
     case APP_EVENT_MOUNT_EMPTY:
+    case APP_EVENT_MOUNT_EXISTING:
     case APP_EVENT_MOUNT_REGISTERED:
     case APP_EVENT_MOUNT_UNREGISTERED:
     case APP_EVENT_MOUNT_CORRUPT:
@@ -190,6 +193,9 @@ static app_effects_t mount_result(app_session_t *session, app_event_t event, uin
     switch (event.kind) {
     case APP_EVENT_MOUNT_EMPTY:
         session->media = APP_MEDIA_EMPTY;
+        break;
+    case APP_EVENT_MOUNT_EXISTING:
+        session->media = APP_MEDIA_EXISTING;
         break;
     case APP_EVENT_MOUNT_REGISTERED:
         session->media = APP_MEDIA_REGISTERED;
@@ -258,6 +264,7 @@ static app_effects_t worker_result(app_session_t *session, app_event_t event, ui
     }
     switch (event.kind) {
     case APP_EVENT_MOUNT_EMPTY:
+    case APP_EVENT_MOUNT_EXISTING:
     case APP_EVENT_MOUNT_REGISTERED:
     case APP_EVENT_MOUNT_UNREGISTERED:
     case APP_EVENT_MOUNT_CORRUPT:
@@ -362,6 +369,7 @@ static app_effects_t cancel(app_session_t *session, uint64_t now_ms)
     case APP_STATE_BOOT:
     case APP_STATE_NO_CARD:
     case APP_STATE_NEW_COLLECTION:
+    case APP_STATE_COLLECTION_DETECTED:
     case APP_STATE_LOCKED:
     case APP_STATE_RETRY_DELAY:
     case APP_STATE_STORAGE_ERROR:

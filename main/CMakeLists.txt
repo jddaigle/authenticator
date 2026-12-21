@@ -1,1 +1,1 @@
-idf_component_register(SRCS "main.c" PRIV_REQUIRES app_controller board ui)
+idf_component_register(SRCS "main.c" PRIV_REQUIRES app_controller board storage ui)

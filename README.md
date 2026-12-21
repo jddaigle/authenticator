@@ -71,11 +71,13 @@ press and release RESET, then release BOOT. Check the port again.
 | System | Scroll to the RTC. An unset or stopped clock shows UTC unavailable. Use **Set UTC** and enter 14 digits as `YYYYMMDDhhmmss` for a UTC date in 2000–2099. Verify that seconds advance and compare with an independent clock. |
 | System | Tap **Save RTC checkpoint**, wait several seconds and restart. Expect **Retention Advanced by … s at boot**. Repeat after turning the board off and restoring power, leaving the documented RTC supply in place. Compare the elapsed time with an independent clock. |
 | System | Wi-Fi should show 2.4 GHz / Off and Bluetooth LE / Off. These are capability and firmware state indicators. This application performs zero radio traffic. |
-| MicroSD | Boot without a card and confirm it is unavailable. With a known-good FAT32 test card inserted before power-on, expect **Detected** and plausible free and total FAT capacity. **Check card** repeats the capacity probe. |
-| MicroSD | Tap **Run write and read test**. Expect **Pass** for Write + sync and Read + compare, then **OK** for cleanup. The test uses a new 512-byte temporary file, closes and reopens it, verifies its bytes and length, removes it and unmounts. Wait for the result before removing the card. |
+| MicroSD | Boot without a card and confirm it is unavailable. Insert a known-good FAT32 test card and expect **FAT32 ready** with plausible free and total capacity. Remove it and verify capacity and collection status disappear, then reinsert. **Check card** refreshes the filesystem inspection. |
+| MicroSD | Tap **Run write and read test**. Expect **Pass** for Write + sync and Read + compare, then **OK** for cleanup. The test uses a new 512-byte temporary file, closes and reopens it, verifies its bytes and length, and removes it. Wait for the result before removing the card. |
 | Screen | Tap **Display color test** and step through red, green, blue, white and black. Check orientation, color order, artifacts and stuck pixels. Tap black to return. |
 | Screen | Move a finger to check X/Y. Coordinates use the top-left origin. In **Touch accuracy test**, tap five target centers. A hit is within 18 px of the center. The test reports the measured offset and total; an off-target tap leaves the current target selected. |
 | Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
+
+The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the known vault artifact names, including long filenames, and performs no writes.
 
 See [validation results](VALIDATION.md) for build evidence, capability sources
 and pending physical tests.

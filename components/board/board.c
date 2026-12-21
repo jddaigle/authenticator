@@ -29,6 +29,10 @@ static board_touch_t touch_status;
 sdmmc_slot_config_t board_sd_slot(void)
 {
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
+    // The socket switch (pin 9) is not routed on either Type B schematic.
+    // Pin 2 is DAT3/SD_CS and is not a mechanical card-detect line.
+    slot.cd = SDMMC_SLOT_NO_CD;
+    slot.wp = SDMMC_SLOT_NO_WP;
     slot.width = 1;
     slot.clk = GPIO_NUM_11;
     slot.cmd = GPIO_NUM_10;

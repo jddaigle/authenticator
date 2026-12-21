@@ -1,0 +1,185 @@
+#include "storage.h"
+
+#include <inttypes.h>
+#include <string.h>
+#include "app_controller.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "sd_presence.h"
+#include "sd_volume.h"
+
+static const char *TAG = "sd_monitor";
+static storage_sd_snapshot_t display = {
+    .state = STORAGE_SD_CHECKING,
+    .write = ESP_ERR_NOT_FINISHED,
+    .read = ESP_ERR_NOT_FINISHED,
+    .cleanup = ESP_ERR_NOT_FINISHED,
+};
+static sd_presence_t presence;
+static uint64_t next_poll_ms;
+static bool reinitialize;
+
+static uint64_t time_ms(void)
+{
+    return (uint64_t)esp_timer_get_time() / 1000;
+}
+
+static void dispatch_mount(app_event_kind_t kind, uint64_t attachment)
+{
+    const app_controller_work_t work = {
+        .effect = APP_EFFECT_MOUNT,
+        .handler = sd_volume_classify,
+        .input = &attachment,
+        .input_size = sizeof(attachment),
+    };
+    app_controller_dispatch((app_event_t){.kind = kind}, &work);
+}
+
+static void lose_card(uint64_t now, const char *reason)
+{
+    const uint64_t elapsed = now - presence.checked_at_ms;
+    sd_presence_observe(&presence, 0, now);
+    app_controller_dispatch((app_event_t){.kind = APP_EVENT_CARD_REMOVED}, NULL);
+    ESP_LOGW(TAG, "Card session invalidated (%s), %" PRIu64 " ms since last status", reason, elapsed);
+    display = (storage_sd_snapshot_t){
+        .state = STORAGE_SD_REMOVED,
+        .error = ESP_ERR_NOT_FOUND,
+        .write = ESP_ERR_NOT_FINISHED,
+        .read = ESP_ERR_NOT_FINISHED,
+        .cleanup = ESP_ERR_NOT_FINISHED,
+    };
+    next_poll_ms = now + SD_ABSENT_POLL_MS;
+}
+
+static void apply_observation(sd_volume_result_t observation, uint64_t now)
+{
+    const uint64_t attachment = observation.snapshot.attachment;
+    if (attachment == 0 && presence.attachment != 0) {
+        lose_card(now, "no response");
+        return;
+    }
+
+    sd_presence_event_t change = sd_presence_observe(&presence, attachment, observation.checked_at_ms);
+    if (display.state != STORAGE_SD_REMOVED || observation.snapshot.state != STORAGE_SD_NO_RESPONSE) {
+        display = observation.snapshot;
+    }
+    if (change == SD_PRESENCE_INSERTED || change == SD_PRESENCE_REPLACED) {
+        ESP_LOGI(TAG, "Card attached, filesystem state %d", (int)display.state);
+        dispatch_mount(change == SD_PRESENCE_REPLACED ? APP_EVENT_CARD_REPLACED : APP_EVENT_CARD_INSERTED,
+                       attachment);
+    }
+}
+
+static void consume_classification(uint64_t now)
+{
+    app_work_result_t work;
+    if (!app_controller_poll(APP_WORK_STORAGE_READ, &work)) {
+        return;
+    }
+
+    app_event_kind_t kind = APP_EVENT_MOUNT_FAILED;
+    if (work.size == sizeof(sd_volume_result_t)) {
+        sd_volume_result_t result;
+        memcpy(&result, work.bytes, sizeof(result));
+        if (result.snapshot.attachment == 0 && presence.attachment != 0) {
+            lose_card(now, "classification lost contact");
+            app_workers_clear(&work, sizeof(work));
+            return;
+        }
+        if (result.snapshot.attachment == presence.attachment &&
+            result.snapshot.state == STORAGE_SD_READY && result.snapshot.error == ESP_OK) {
+            if (result.snapshot.collection == STORAGE_COLLECTION_EMPTY) {
+                kind = APP_EVENT_MOUNT_EMPTY;
+            } else if (result.snapshot.collection == STORAGE_COLLECTION_ARTIFACTS) {
+                kind = APP_EVENT_MOUNT_EXISTING;
+            }
+        }
+    }
+
+    const app_event_t event = {
+        .kind = kind,
+        .epoch = {.card = work.card_epoch, .session = work.session_epoch, .view = work.view_epoch},
+    };
+    app_controller_dispatch(event, NULL);
+    app_workers_clear(&work, sizeof(work));
+}
+
+static bool request_work(app_work_kind_t kind, bool refresh)
+{
+    const sd_volume_request_t request = {
+        .attachment = presence.attachment,
+        .reinitialize = reinitialize,
+        .refresh = refresh,
+    };
+    if (!app_workers_submit(kind, sd_volume_service, &request, sizeof(request))) {
+        return false;
+    }
+    if (kind == APP_WORK_STORAGE_DIAGNOSTIC_READ) {
+        reinitialize = false;
+    }
+    return true;
+}
+
+void storage_sd_update(void)
+{
+    const uint64_t now = time_ms();
+    if (sd_presence_expired(&presence, now)) {
+        reinitialize = true;
+        lose_card(now, "health deadline expired");
+    }
+    consume_classification(now);
+
+    app_work_result_t work;
+    if (app_workers_poll(APP_WORK_STORAGE_DIAGNOSTIC_READ, &work)) {
+        if (work.size == sizeof(sd_volume_result_t)) {
+            sd_volume_result_t result;
+            memcpy(&result, work.bytes, sizeof(result));
+            // Sample after polling so a just-completed worker never appears to
+            // have returned a timestamp from the future.
+            const uint64_t observed_at = time_ms();
+            if (result.snapshot.attachment == 0 ||
+                observed_at - result.checked_at_ms < SD_HEALTH_DEADLINE_MS) {
+                apply_observation(result, observed_at);
+                if (work.kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE && result.snapshot.attachment != 0) {
+                    ESP_LOGI(TAG, "Card test write=%s read=%s cleanup=%s",
+                             esp_err_to_name(display.write), esp_err_to_name(display.read),
+                             esp_err_to_name(display.cleanup));
+                }
+            } else {
+                reinitialize = true;
+            }
+        }
+        app_workers_clear(&work, sizeof(work));
+    }
+
+    if (now >= next_poll_ms && request_work(APP_WORK_STORAGE_DIAGNOSTIC_READ, false)) {
+        next_poll_ms = now + (presence.attachment ? SD_PRESENT_POLL_MS : SD_ABSENT_POLL_MS);
+    }
+}
+
+storage_sd_snapshot_t storage_sd_snapshot(void)
+{
+    storage_sd_snapshot_t snapshot = display;
+    snapshot.busy = app_workers_pending(APP_WORK_STORAGE_DIAGNOSTIC_READ);
+    return snapshot;
+}
+
+esp_err_t storage_sd_start(bool write_test)
+{
+    if (write_test && (display.state != STORAGE_SD_READY || display.error != ESP_OK ||
+                       display.attachment == 0 || sd_presence_expired(&presence, time_ms()))) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (write_test && display.read_only) {
+        return ESP_ERR_NOT_ALLOWED;
+    }
+    if (write_test && display.free_bytes == 0) {
+        return ESP_ERR_NO_MEM;
+    }
+    app_work_kind_t kind = write_test ? APP_WORK_STORAGE_DIAGNOSTIC_WRITE :
+                                      APP_WORK_STORAGE_DIAGNOSTIC_READ;
+    if (!request_work(kind, !write_test)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}

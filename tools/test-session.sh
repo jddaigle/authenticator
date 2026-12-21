@@ -23,3 +23,7 @@ warnings=(-std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic -Werror)
     components/app_controller/app_controller.c tests/host/freertos_shim.c \
     tests/host/controller_test.c -o "$test_binary"
 "$test_binary"
+
+"$compiler" "${warnings[@]}" -Icomponents/storage \
+    components/storage/sd_presence.c tests/host/sd_presence_test.c -o "$test_binary"
+"$test_binary"

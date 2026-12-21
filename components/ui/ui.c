@@ -266,57 +266,89 @@ static void open_clock_editor(lv_event_t *event)
     lv_scr_load(screen);
 }
 
-static void start_sd_check(bool write_test)
+static void sd_clicked(lv_event_t *event)
 {
-    esp_err_t err = storage_sd_start(write_test);
-    if (err == ESP_OK) {
-        lv_obj_add_state(sd_scan_button, LV_STATE_DISABLED);
-        lv_obj_add_state(sd_test_button, LV_STATE_DISABLED);
-        lv_label_set_text(sd_label, write_test ? "Testing MicroSD..." : "Checking MicroSD...");
-    } else {
-        lv_label_set_text_fmt(sd_label, "Cannot start check\n%s", esp_err_to_name(err));
+    esp_err_t err = storage_sd_start(lv_event_get_user_data(event) != NULL);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "MicroSD request: %s", esp_err_to_name(err));
     }
 }
 
-static void sd_clicked(lv_event_t *event)
+static const char *sd_state_text(storage_sd_snapshot_t card)
 {
-    start_sd_check(lv_event_get_user_data(event) != NULL);
+    switch (card.state) {
+    case STORAGE_SD_CHECKING: return "Checking";
+    case STORAGE_SD_NO_RESPONSE: return "No card response";
+    case STORAGE_SD_REMOVED: return "Card removed or unresponsive";
+    case STORAGE_SD_PROBE_FAILED: return "Card probe failed";
+    case STORAGE_SD_MOUNT_FAILED: return "FAT mount failed";
+    case STORAGE_SD_UNSUPPORTED: return "FAT32 required";
+    case STORAGE_SD_READY:
+        if (card.error != ESP_OK) {
+            return "FAT32 inspection failed";
+        }
+        if (card.read_only) {
+            return "FAT32 read-only";
+        }
+        return card.free_bytes == 0 ? "FAT32 full" : "FAT32 ready";
+    }
+    return "Unknown";
 }
 
 static const char *test_result(esp_err_t err)
 {
-    return err == ESP_ERR_NOT_FINISHED ? "Pending" : err == ESP_OK ? "Pass" : "Fail";
+    switch (err) {
+    case ESP_OK: return "Pass";
+    case ESP_ERR_NOT_FINISHED: return "Pending";
+    case ESP_ERR_NOT_ALLOWED: return "Read-only";
+    case ESP_ERR_NO_MEM: return "Full";
+    case ESP_ERR_INVALID_STATE: return "Cancelled";
+    default: return "Fail";
+    }
 }
 
-static void show_sd_result(const storage_sd_result_t *result)
+static void set_enabled(lv_obj_t *button, bool enabled)
 {
-    lv_obj_clear_state(sd_scan_button, LV_STATE_DISABLED);
-    lv_obj_clear_state(sd_test_button, LV_STATE_DISABLED);
-    if (result->mount != ESP_OK) {
-        const char *status = result->mount == ESP_FAIL ? "FAT mount failed" :
-                             result->mount == ESP_ERR_TIMEOUT ? "No response" : "Card unavailable";
-        lv_label_set_text_fmt(sd_label, "MicroSD   %s\n%s\nCapacity unavailable\nWrite / read   Skipped",
-                              status, esp_err_to_name(result->mount));
-        return;
+    if (enabled) {
+        lv_obj_clear_state(button, LV_STATE_DISABLED);
+    } else {
+        lv_obj_add_state(button, LV_STATE_DISABLED);
     }
-    char total[20] = "Unknown";
-    char free[20] = "Unknown";
-    if (result->space == ESP_OK) {
-        format_size(total, sizeof(total), result->total_bytes);
-        format_size(free, sizeof(free), result->free_bytes);
+}
+
+static void show_sd_snapshot(void)
+{
+    const storage_sd_snapshot_t card = storage_sd_snapshot();
+    const bool writable = card.state == STORAGE_SD_READY && card.error == ESP_OK &&
+                          !card.read_only && card.free_bytes > 0;
+    set_enabled(sd_scan_button, !card.busy);
+    set_enabled(sd_test_button, !card.busy && writable);
+
+    char line[238];
+    if (card.state == STORAGE_SD_READY) {
+        char total[20] = "Unknown";
+        char free[20] = "Unknown";
+        if (card.total_bytes > 0) {
+            format_size(total, sizeof(total), card.total_bytes);
+            format_size(free, sizeof(free), card.free_bytes);
+        }
+        const char *collection = card.collection == STORAGE_COLLECTION_ARTIFACTS ? "Files detected" :
+                                 card.collection == STORAGE_COLLECTION_EMPTY ? "No vault files" : "Unknown";
+        snprintf(line, sizeof(line), "MicroSD   %s\nFAT capacity   %s\nFree space      %s\nCollection   %s\n\n"
+                 "Write + sync   %s\nRead + compare   %s\nCleanup   %s",
+                 sd_state_text(card), total, free, collection, test_result(card.write),
+                 test_result(card.read), card.cleanup == ESP_OK ? "OK" : test_result(card.cleanup));
+    } else {
+        snprintf(line, sizeof(line), "MicroSD   %s\nCapacity unavailable", sd_state_text(card));
     }
-    lv_label_set_text_fmt(sd_label, "MicroSD   Detected\nFAT capacity   %s\nFree space      %s\n\n"
-                          "Write + sync   %s\nRead + compare   %s\nCleanup   %s",
-                          total, free, test_result(result->write), test_result(result->read),
-                          result->cleanup == ESP_OK ? "OK" : esp_err_to_name(result->cleanup));
+    if (strcmp(lv_label_get_text(sd_label), line) != 0) {
+        lv_label_set_text(sd_label, line);
+    }
 }
 
 static void refresh_fast(lv_timer_t *timer)
 {
-    storage_sd_result_t card;
-    if (storage_sd_poll(&card)) {
-        show_sd_result(&card);
-    }
+    show_sd_snapshot();
     board_touch_t touch = board_touch_status();
     char line[48] = "Touch   Awaiting first contact";
     if (touch.sampled) {
@@ -393,7 +425,7 @@ void ui_show_diagnostics(void)
     sd_scan_button = add_button(sd_tab, "Check card", sd_clicked, NULL);
     sd_test_button = add_button(sd_tab, "Run write and read test", sd_clicked, sd_tab);
     add_label(sd_tab, "Use a test card. Wait for the result\nbefore removing it.");
-    start_sd_check(false);
+    show_sd_snapshot();
 
     touch_label = add_label(test_tab, "Touch   Awaiting first contact");
     panel_tests_add(test_tab);

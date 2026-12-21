@@ -68,3 +68,45 @@ observed results for the remaining physical checks.
   circuit. The application compares the boot reading with a UTC checkpoint in
   flash. Verify the power conditions and elapsed time externally to establish
   cold-power retention. [Waveshare board overview](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5B), [PCF85063A datasheet](https://www.nxp.com/docs/en/data-sheet/PCF85063A.pdf)
+
+## Removable media lifecycle (#4)
+
+- Both Type B schematic revisions show the card-detect switch unconnected.
+  The pinned example uses one-bit SDMMC on GPIO 9, 10 and 11 with no CD or WP GPIO.
+- Host tests passed for attachment changes, the health deadline, existing
+  artifact handling, session invalidation and worker cancellation.
+- A clean ESP-IDF build and the regular workspace build passed. The flashed
+  image was 590,032 bytes, with 86% of the factory partition free.
+- The board booted the build stamped `2026-12-21 04:11:54 UTC`. The serial log
+  confirmed a responsive FAT32 attachment.
+- Physical extraction timing is measured from the most recent successful
+  status check to invalidation, since the socket provides no extraction
+  timestamp. The poll interval is 250 ms while attached and 1000 ms when
+  absent. The health deadline is 1000 ms. Actual observation can also
+  depend on task scheduling and SD response latency.
+- Existing vault files are recognized by their names only. Header validation,
+  authentication and transactional writes remain separate tickets. The
+  card is inspected without modification until the diagnostic write test
+  is explicitly requested.
+- Physical extraction during real camera/KDF activity remains pending.
+  Camera and key derivation are still represented by simulated workers
+  in host tests.
+
+### Diagnostic write-test follow-up
+
+The tester reported a black-screen blink and missing test results on the
+first removable-media build. Compiler stack-usage reports showed 5232 bytes
+for `test_write`, 368 bytes for its worker caller and up to 672 bytes for
+the directly called FatFs functions, exceeding the 6144-byte worker stack
+even before deeper driver calls. The storage worker now uses 12288 bytes;
+camera and KDF stack sizes remain unchanged. Host tests and compilation
+passed. The original crash was not captured.
+
+The corrected 12 KiB storage worker build was flashed and all three writes
+verified. The build stamp was `2026-12-21 04:25:16 UTC`. Boot and initial
+FAT32 detection succeeded. Serial output confirmed successful write, read and
+cleanup before and after card reinsertion. On removal, the session was
+invalidated 260 ms after the last successful status check; the physical
+extraction instant is unavailable. The card reattached successfully and
+the tester confirmed the diagnostic worked. No unexpected reset was seen
+in the captured sequence.

@@ -150,7 +150,9 @@ bool app_workers_init(void)
     static const char *const names[LANE_COUNT] = {"app_storage", "app_camera", "app_kdf"};
     for (size_t i = 0; i < LANE_COUNT; i++) {
         // Each lane runs at the main task's priority and blocks between jobs.
-        if (xTaskCreate(run_lane, names[i], 6144, &lanes[i], tskIDLE_PRIORITY + 1,
+        // FatFs file objects and long-filename routines need additional stack.
+        const uint32_t stack_bytes = i == STORAGE_LANE ? 12288 : 6144;
+        if (xTaskCreate(run_lane, names[i], stack_bytes, &lanes[i], tskIDLE_PRIORITY + 1,
                         &lanes[i].task) != pdPASS) {
             for (size_t started = 0; started < i; started++) {
                 vTaskDelete(lanes[started].task);

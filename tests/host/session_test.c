@@ -363,8 +363,23 @@ static void test_interrupted_creation_requires_remount(void)
     expect(&test, APP_STATE_LOCKED);
 }
 
+static void test_existing_artifacts_block_initialization(void)
+{
+    fixture_t test = {0};
+    app_session_init(&test.session, 0);
+    boot_and_mount(&test, APP_EVENT_MOUNT_EXISTING);
+    expect(&test, APP_STATE_COLLECTION_DETECTED);
+    assert(action(&test, APP_EVENT_START_SETUP) == APP_EFFECT_NONE);
+    assert(action(&test, APP_EVENT_SUBMIT_LOGIN_PIN) == APP_EFFECT_NONE);
+    expect_no_access(&test);
+    action(&test, APP_EVENT_CARD_REMOVED);
+    expect(&test, APP_STATE_NO_CARD);
+    expect_no_access(&test);
+}
+
 int main(void)
 {
+    test_existing_artifacts_block_initialization();
     test_collection_setup_and_write_permission();
     test_retry_clock_and_auto_lock();
     test_restored_retry_and_completion_at_idle_deadline();

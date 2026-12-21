@@ -5,6 +5,7 @@
 #include "board.h"
 #include "board_status.h"
 #include "ui.h"
+#include "storage.h"
 
 void app_main(void)
 {
@@ -15,6 +16,7 @@ void app_main(void)
     ESP_ERROR_CHECK(app_controller_init(0, NULL, NULL) ? ESP_OK : ESP_ERR_NO_MEM);
     ui_show_diagnostics();
     while (true) {
+        storage_sd_update();
         app_controller_update(board_touch_status().pressed);
         board_update();
     }
