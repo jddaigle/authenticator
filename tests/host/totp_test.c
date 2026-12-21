@@ -1,4 +1,5 @@
 #include "totp_internal.h"
+#include "totp_diagnostic.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -124,6 +125,15 @@ static void test_gate_and_countdown(void)
 int main(void)
 {
     test_vectors();
+    totp_diagnostic_result_t diagnostic = totp_diagnostic_run();
+    assert(diagnostic.rfc6238_passed == 18 && diagnostic.rfc4226_passed == 10);
+    assert(diagnostic.parser_passed == diagnostic.parser_total);
+    totp_cache_t cache = {0};
+    totp_display_t display;
+    assert(totp_diagnostic_live(59, &cache, &display) == TOTP_OK);
+    assert(strcmp(display.code, "287082") == 0 && display.seconds_left == 1);
+    assert(totp_diagnostic_live(-1, &cache, &display) == TOTP_ACCESS_DENIED);
+    assert(!display.code[0] && !cache.valid);
     test_parser();
     test_gate_and_countdown();
     puts("PASS: RFC 6238 and RFC 4226 vectors, canonical provisioning, access gates and countdown");

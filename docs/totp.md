@@ -45,3 +45,15 @@ References:
 - [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226)
 - [RFC 4648](https://www.rfc-editor.org/rfc/rfc4648)
 - [Key URI Format](https://github.com/google/google-authenticator/wiki/Key-Uri-Format)
+
+## Device diagnostic screen
+
+Select **TOTP** on the hardware diagnostic dashboard. The self-test runs
+at startup and can be repeated with **Run self-test**. It executes the
+18 TOTP vectors, 10 HOTP vectors, and nine provisioning checks on the target.
+The live six-digit code uses the fixed public RFC SHA1 test key, encoded as
+`GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ` in Base32, with a 30-second period.
+Set UTC on the System tab first if the RTC lost power. Compare the demo
+with an independent RFC-compatible authenticator configured with this public
+test key and the same UTC time. The diagnostic has no input for actual
+account secrets and uses an isolated synthetic session for this fixture.

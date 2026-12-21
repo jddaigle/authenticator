@@ -120,3 +120,11 @@ in the captured sequence.
 - `./tools/idf.sh build` passed with the TOTP component compiled. The
   diagnostic UI does not expose secret entry or codes; authenticated vault
   integration and target-side execution of production TOTP remain pending.
+
+### TOTP on-device diagnostic
+
+The build stamped `2026-12-21 04:40:58 UTC` was flashed with all three
+writes verified. The ESP32 boot log reported `TOTP self-test PASS:
+RFC6238=18/18 RFC4226=10/10 parser=9/9` and successfully attached the FAT32
+card. This verifies execution with target Mbed TLS. Visual comparison of the
+live public-fixture code and countdown remains a manual test.

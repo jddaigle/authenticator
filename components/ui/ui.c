@@ -13,6 +13,7 @@
 #include "nvs.h"
 #include "panel_tests.h"
 #include "storage.h"
+#include "totp_diagnostic.h"
 #include "ui.h"
 
 static const char *TAG = "hw_diag";
@@ -360,6 +361,53 @@ static void refresh_fast(lv_timer_t *timer)
     }
 }
 
+static lv_obj_t *totp_results_label;
+static lv_obj_t *totp_code_label;
+static lv_obj_t *totp_countdown_label;
+static lv_obj_t *totp_time_label;
+static totp_cache_t demo_cache;
+
+static void run_totp_selftest(lv_event_t *event)
+{
+    (void)event;
+    totp_diagnostic_result_t result = totp_diagnostic_run();
+    bool passed = result.rfc6238_passed == 18 && result.rfc4226_passed == 10 &&
+                  result.parser_passed == result.parser_total;
+    lv_label_set_text_fmt(totp_results_label,
+                          "Self-test: %s\nRFC 6238    %u/18\nRFC 4226    %u/10\nProvisioning    %u/%u",
+                          passed ? "PASS" : "FAIL", result.rfc6238_passed,
+                          result.rfc4226_passed, result.parser_passed, result.parser_total);
+    ESP_LOGI(TAG, "TOTP self-test %s: RFC6238=%u/18 RFC4226=%u/10 parser=%u/%u",
+             passed ? "PASS" : "FAIL", result.rfc6238_passed, result.rfc4226_passed,
+             result.parser_passed, result.parser_total);
+}
+
+static void refresh_totp_demo(void)
+{
+    time_t utc = 0;
+    totp_display_t display;
+    if (board_rtc_read(&utc) != BOARD_RTC_RUNNING) {
+        totp_diagnostic_live(-1, &demo_cache, &display);
+        lv_label_set_text(totp_code_label, "------");
+        lv_label_set_text(totp_time_label, "Set UTC on System tab");
+        lv_label_set_text(totp_countdown_label, "Clock unavailable");
+        return;
+    }
+    if (totp_diagnostic_live(utc, &demo_cache, &display) != TOTP_OK) {
+        lv_label_set_text(totp_code_label, "------");
+        lv_label_set_text(totp_countdown_label, "TOTP error");
+        return;
+    }
+    struct tm calendar;
+    char time_text[32];
+    gmtime_r(&utc, &calendar);
+    strftime(time_text, sizeof(time_text), "%Y-%m-%d %H:%M:%S UTC", &calendar);
+    lv_label_set_text(totp_time_label, time_text);
+    lv_label_set_text(totp_code_label, display.code);
+    lv_label_set_text_fmt(totp_countdown_label, "Next code in %u s", display.seconds_left);
+    totp_display_clear(&display);
+}
+
 static void refresh_slow(lv_timer_t *timer)
 {
     lv_obj_t *tabs = timer->user_data;
@@ -368,6 +416,11 @@ static void refresh_slow(lv_timer_t *timer)
         refresh_clock(&utc);
         refresh_battery();
         refresh_memory(memory_label);
+    }
+    if (lv_scr_act() == dashboard && lv_tabview_get_tab_act(tabs) == 3) {
+        refresh_totp_demo();
+    } else {
+        totp_cache_clear(&demo_cache);
     }
 }
 
@@ -388,11 +441,13 @@ void ui_show_diagnostics(void)
     lv_obj_t *sys_tab = lv_tabview_add_tab(tabs, "System");
     lv_obj_t *sd_tab = lv_tabview_add_tab(tabs, "MicroSD");
     lv_obj_t *test_tab = lv_tabview_add_tab(tabs, "Screen");
+    lv_obj_t *totp_tab = lv_tabview_add_tab(tabs, "TOTP");
     // Keep slider, coordinate tests and vertical scrolling independent of tab gestures.
     lv_obj_clear_flag(lv_tabview_get_content(tabs), LV_OBJ_FLAG_SCROLLABLE);
     setup_page(sys_tab);
     setup_page(sd_tab);
     setup_page(test_tab);
+    setup_page(totp_tab);
 
     add_label(sys_tab, "Waveshare Type B  /  Diagnostics");
     const char *firmware_version = esp_app_get_description()->version;
@@ -429,6 +484,17 @@ void ui_show_diagnostics(void)
 
     touch_label = add_label(test_tab, "Touch   Awaiting first contact");
     panel_tests_add(test_tab);
+
+    add_label(totp_tab, "TOTP diagnostics");
+    totp_results_label = add_label(totp_tab, "");
+    add_button(totp_tab, "Run self-test", run_totp_selftest, NULL);
+    add_label(totp_tab, "Public RFC demo / SHA1 / 30s");
+    totp_time_label = add_label(totp_tab, "");
+    totp_code_label = add_label(totp_tab, "------");
+    lv_obj_set_style_text_font(totp_code_label, &lv_font_montserrat_20, 0);
+    totp_countdown_label = add_label(totp_tab, "");
+    run_totp_selftest(NULL);
+    refresh_totp_demo();
     lv_timer_create(refresh_fast, 100, NULL);
     lv_timer_create(refresh_slow, 1000, tabs);
 }

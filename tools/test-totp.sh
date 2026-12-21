@@ -8,7 +8,7 @@ trap 'unlink "$test_binary"' EXIT
     '-DMBEDTLS_CONFIG_FILE="totp_mbedtls_config.h"' \
     -Itests/host -Icomponents/totp/include -Icomponents/totp -Icomponents/app_session/include \
     -I"$mbedtls/include" -I"$mbedtls/library" \
-    components/totp/totp.c components/totp/provisioning.c components/app_session/app_session.c \
+    components/totp/totp.c components/totp/provisioning.c components/totp/totp_diagnostic.c components/app_session/app_session.c \
     "$mbedtls/library/md.c" "$mbedtls/library/sha1.c" "$mbedtls/library/sha256.c" \
     "$mbedtls/library/sha512.c" "$mbedtls/library/platform_util.c" \
     tests/host/totp_test.c -o "$test_binary"
