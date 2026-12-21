@@ -77,7 +77,7 @@ vault_result_t vault_inspect(const uint8_t *file, size_t length, vault_info_t *i
     }
     if (recovery_count != 1) return VAULT_INVALID;
     size_t payload_length = (size_t)read_be(file + payload_offset(slots), 4);
-    if (payload_length < 4 || payload_length > VAULT_MAX_FILE ||
+    if (payload_length < 4 || payload_length > VAULT_MAX_SCHEMA_BYTES ||
         snapshot_length(slots, payload_length) != length) return VAULT_INVALID;
     memcpy(info->id, file + H_ID, VAULT_ID_BYTES);
     info->sequence = sequence;
@@ -195,6 +195,37 @@ static vault_result_t encrypt_payload(vault_random_fn rng, void *context, uint8_
         payload + P_CIPHER, payload + P_NONCE, payload + P_CIPHER + length));
 }
 
+static vault_result_t verify_payload(const uint8_t *file, size_t length,
+    const uint8_t *dek, uint8_t *payload, const vault_info_t *parsed)
+{
+    vault_result_t result = authenticate(file, length, dek);
+    if (result == VAULT_OK) {
+        const uint8_t *encrypted = file + payload_offset(parsed->slots);
+        uint8_t data_aad[PAYLOAD_AAD_BYTES];
+        payload_aad(data_aad, file, encrypted);
+        result = crypto_result(vault_decrypt(dek, data_aad, sizeof(data_aad),
+            encrypted + P_CIPHER, parsed->payload_length, encrypted + P_NONCE,
+            encrypted + P_CIPHER + parsed->payload_length, payload));
+    }
+    if (result == VAULT_OK) result = vault_payload_validate(payload, parsed->payload_length);
+    return result;
+}
+
+vault_result_t vault_verify(const uint8_t *file, size_t length,
+    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *scratch, size_t capacity,
+    vault_info_t *info)
+{
+    if (!dek || !scratch || !info || capacity > VAULT_MAX_FILE) return VAULT_INVALID;
+    memset(info, 0, sizeof(*info));
+    vault_info_t parsed;
+    vault_result_t result = vault_inspect(file, length, &parsed);
+    if (result == VAULT_OK && parsed.payload_length > capacity) result = VAULT_CAPACITY;
+    if (result == VAULT_OK) result = verify_payload(file, length, dek, scratch, &parsed);
+    vault_crypto_clear(scratch, capacity);
+    if (result == VAULT_OK) *info = parsed;
+    return result;
+}
+
 vault_result_t vault_open(const uint8_t *file, size_t length, const vault_access_t *access,
     uint8_t dek[VAULT_KEY_BYTES], uint8_t *payload, size_t capacity, vault_info_t *info)
 {
@@ -218,16 +249,7 @@ vault_result_t vault_open(const uint8_t *file, size_t length, const vault_access
             VAULT_KEY_BYTES, slot + S_NONCE, slot + S_TAG, dek));
     }
     vault_crypto_clear(key, sizeof(key));
-    if (result == VAULT_OK) result = authenticate(file, length, dek);
-    if (result == VAULT_OK) {
-        const uint8_t *encrypted = file + payload_offset(parsed.slots);
-        uint8_t data_aad[PAYLOAD_AAD_BYTES];
-        payload_aad(data_aad, file, encrypted);
-        result = crypto_result(vault_decrypt(dek, data_aad, sizeof(data_aad),
-            encrypted + P_CIPHER, parsed.payload_length, encrypted + P_NONCE,
-            encrypted + P_CIPHER + parsed.payload_length, payload));
-    }
-    if (result == VAULT_OK) result = vault_payload_validate(payload, parsed.payload_length);
+    if (result == VAULT_OK) result = verify_payload(file, length, dek, payload, &parsed);
     if (result == VAULT_OK) *info = parsed;
     else {
         vault_crypto_clear(dek, VAULT_KEY_BYTES);

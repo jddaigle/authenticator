@@ -72,6 +72,7 @@ static void apply_observation(sd_volume_result_t observation, uint64_t now)
 
 static void consume_classification(uint64_t now)
 {
+    if (app_controller_session()->state != APP_STATE_MOUNTING) return;
     app_work_result_t work;
     if (!app_controller_poll(APP_WORK_STORAGE_READ, &work)) {
         return;
@@ -88,10 +89,15 @@ static void consume_classification(uint64_t now)
         }
         if (result.snapshot.attachment == presence.attachment &&
             result.snapshot.state == STORAGE_SD_READY && result.snapshot.error == ESP_OK) {
+            display = result.snapshot;
             if (result.snapshot.collection == STORAGE_COLLECTION_EMPTY) {
                 kind = APP_EVENT_MOUNT_EMPTY;
             } else if (result.snapshot.collection == STORAGE_COLLECTION_ARTIFACTS) {
-                kind = APP_EVENT_MOUNT_EXISTING;
+                const storage_sd_snapshot_t *card = &result.snapshot;
+                bool needs_review = card->legacy_artifact ||
+                    card->artifacts[VAULT_FILE_CURRENT] != VAULT_ARTIFACT_UNVERIFIED ||
+                    card->artifacts[VAULT_FILE_TEMP] != VAULT_ARTIFACT_ABSENT;
+                kind = needs_review ? APP_EVENT_MOUNT_CORRUPT : APP_EVENT_MOUNT_EXISTING;
             }
         }
     }
@@ -104,12 +110,13 @@ static void consume_classification(uint64_t now)
     app_workers_clear(&work, sizeof(work));
 }
 
-static bool request_work(app_work_kind_t kind, bool refresh)
+static bool request_work(app_work_kind_t kind, bool refresh, bool vault_test)
 {
     const sd_volume_request_t request = {
         .attachment = presence.attachment,
         .reinitialize = reinitialize,
         .refresh = refresh,
+        .vault_test = vault_test,
     };
     if (!app_workers_submit(kind, sd_volume_service, &request, sizeof(request))) {
         return false;
@@ -122,6 +129,9 @@ static bool request_work(app_work_kind_t kind, bool refresh)
 
 void storage_sd_update(void)
 {
+    uint64_t checked_at;
+    if (sd_volume_health(presence.attachment, &checked_at) && checked_at > presence.checked_at_ms)
+        presence.checked_at_ms = checked_at;
     const uint64_t now = time_ms();
     if (sd_presence_expired(&presence, now)) {
         reinitialize = true;
@@ -152,7 +162,7 @@ void storage_sd_update(void)
         app_workers_clear(&work, sizeof(work));
     }
 
-    if (now >= next_poll_ms && request_work(APP_WORK_STORAGE_DIAGNOSTIC_READ, false)) {
+    if (now >= next_poll_ms && request_work(APP_WORK_STORAGE_DIAGNOSTIC_READ, false, false)) {
         next_poll_ms = now + (presence.attachment ? SD_PRESENT_POLL_MS : SD_ABSENT_POLL_MS);
     }
 }
@@ -160,7 +170,8 @@ void storage_sd_update(void)
 storage_sd_snapshot_t storage_sd_snapshot(void)
 {
     storage_sd_snapshot_t snapshot = display;
-    snapshot.busy = app_workers_pending(APP_WORK_STORAGE_DIAGNOSTIC_READ);
+    snapshot.busy = app_workers_pending(APP_WORK_STORAGE_DIAGNOSTIC_READ) ||
+                    app_workers_pending(APP_WORK_STORAGE_READ);
     return snapshot;
 }
 
@@ -178,8 +189,20 @@ esp_err_t storage_sd_start(bool write_test)
     }
     app_work_kind_t kind = write_test ? APP_WORK_STORAGE_DIAGNOSTIC_WRITE :
                                       APP_WORK_STORAGE_DIAGNOSTIC_READ;
-    if (!request_work(kind, !write_test)) {
+    if (!request_work(kind, !write_test, false)) {
         return ESP_ERR_INVALID_STATE;
     }
+    return ESP_OK;
+}
+
+esp_err_t storage_vault_test_start(void)
+{
+    if (display.state != STORAGE_SD_READY || display.error != ESP_OK || !display.attachment ||
+        sd_presence_expired(&presence, time_ms())) return ESP_ERR_INVALID_STATE;
+    if (display.read_only) return ESP_ERR_NOT_ALLOWED;
+    if (!display.free_bytes) return ESP_ERR_NO_MEM;
+    if (!request_work(APP_WORK_STORAGE_DIAGNOSTIC_WRITE, false, true)) return ESP_ERR_INVALID_STATE;
+    display.vault_test_running = true;
+    display.vault_test_done = false;
     return ESP_OK;
 }

@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format and corruption tests. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, corruption and FAT32 transaction fault-injection tests. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -76,11 +76,12 @@ press and release RESET, then release BOOT. Check the port again.
 | System | Wi-Fi should show 2.4 GHz / Off and Bluetooth LE / Off. These are capability and firmware state indicators. This application performs zero radio traffic. |
 | MicroSD | Boot without a card and confirm it is unavailable. Insert a known-good FAT32 test card and expect **FAT32 ready** with plausible free and total capacity. Remove it and verify capacity and collection status disappear, then reinsert. **Check card** refreshes the filesystem inspection. |
 | MicroSD | Tap **Run write and read test**. Expect **Pass** for Write + sync and Read + compare, then **OK** for cleanup. The test uses a new 512-byte temporary file, closes and reopens it, verifies its bytes and length, and removes it. Wait for the result before removing the card. |
+| MicroSD | Tap **Run vault transaction test**. Expect **Vault transaction Pass** after verified creation, update and backup restore inside an isolated disposable directory. See [vault transactions](docs/vault-storage.md) for interruption tests and cleanup. |
 | Screen | Tap **Display color test** and step through red, green, blue, white and black. Check orientation, color order, artifacts and stuck pixels. Tap black to return. |
 | Screen | Move a finger to check X/Y. Coordinates use the top-left origin. In **Touch accuracy test**, tap five target centers. A hit is within 18 px of the center. The test reports the measured offset and total; an off-target tap leaves the current target selected. |
 | Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
 
-The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the known vault artifact names, including long filenames, and performs no writes.
+The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the structure of the three known vault artifacts and performs no writes. It reports structurally valid files as needing unlock. During a transaction, successful worker-side card checks refresh the same health deadline.
 
 ### Crypto self-test
 
@@ -164,7 +165,7 @@ development layout with no OTA slots or secret partition.
 - `main/` sequences startup and owns the LVGL loop.
 - `components/board/` owns pins, buses, panel, touch, display buffers and timing.
 - `components/ui/` renders diagnostics and handles LVGL events.
-- `components/storage/` runs card checks in a worker task and stores the RTC diagnostic checkpoint in NVS.
+- `components/storage/` runs card checks, verifies and commits encrypted snapshots in a single storage worker, and stores the RTC diagnostic checkpoint in NVS. See [vault transactions](docs/vault-storage.md).
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
 - `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
 - `components/vault/` implements the authenticated V1 snapshot codec, device and recovery slots, and encrypted account payload. See [vault format](docs/vault-format.md).
@@ -173,8 +174,8 @@ The following features are **design work only** and require separate review.
 
 - Integrate the RFC-tested TOTP engine with authenticated vault accounts and
   the production screens.
-- Integrate authenticated vault snapshots with MicroSD persistence, readback
-  verification and interrupted-update recovery.
+- Connect verified MicroSD transactions to the collection setup, unlock and
+  recovery screens.
 - Define PIN unlock, retry limits, automatic locking and a recovery key
   flow with offline backup and replacement procedures.
 - Require explicit confirmation before initializing a new card. Distinguish

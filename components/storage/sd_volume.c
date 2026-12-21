@@ -1,6 +1,11 @@
 #include "sd_volume.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "sd_vault.h"
+#include "sd_vault_test.h"
 #include <string.h>
 #include "board.h"
 #include "diskio_impl.h"
@@ -22,11 +27,33 @@ static struct {
     char root[4];
     bool host_up;
     bool io_failed;
+    bool inventory_dirty;
     const app_work_job_t *write_job;
     storage_sd_snapshot_t snapshot;
 } volume = {.drive = FF_DRV_NOT_USED};
 
 static uint64_t next_attachment;
+static portMUX_TYPE health_lock = portMUX_INITIALIZER_UNLOCKED;
+static uint64_t health_attachment;
+static uint64_t health_checked_ms;
+
+static void record_health(uint64_t attachment)
+{
+    uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
+    portENTER_CRITICAL(&health_lock);
+    health_attachment = attachment;
+    health_checked_ms = now;
+    portEXIT_CRITICAL(&health_lock);
+}
+
+bool sd_volume_health(uint64_t attachment, uint64_t *checked_at_ms)
+{
+    portENTER_CRITICAL(&health_lock);
+    bool matches = attachment != 0 && attachment == health_attachment;
+    if (matches) *checked_at_ms = health_checked_ms;
+    portEXIT_CRITICAL(&health_lock);
+    return matches;
+}
 _Static_assert(sizeof(sd_volume_result_t) <= APP_WORK_BYTES, "SD result must fit the worker mailbox");
 
 static storage_sd_snapshot_t snapshot_for(storage_sd_state_t state, esp_err_t error)
@@ -77,8 +104,10 @@ static bool link_healthy(void)
 {
     if (volume.io_failed || card_status() != ESP_OK) {
         volume.io_failed = true;
+        record_health(0);
         return false;
     }
+    record_health(volume.snapshot.attachment);
     return true;
 }
 
@@ -120,6 +149,7 @@ static DRESULT read_blocks(BYTE drive, BYTE *buffer, DWORD sector, UINT count)
         volume.io_failed = true;
         return RES_ERROR;
     }
+    record_health(volume.snapshot.attachment);
     return RES_OK;
 }
 
@@ -128,17 +158,26 @@ static DRESULT write_blocks(BYTE drive, const BYTE *buffer, DWORD sector, UINT c
     if (drive != volume.drive || volume.io_failed) {
         return RES_NOTRDY;
     }
-    if (volume.snapshot.read_only || !app_workers_job_is_current(volume.write_job)) {
+    if (volume.snapshot.read_only) return RES_WRPRT;
+    if (!app_workers_job_is_current(volume.write_job)) {
+        // A stale write may have left dirty FatFs state. Do not let another
+        // job flush it later, even if the same physical card is still present.
+        volume.io_failed = true;
+        record_health(0);
         return RES_WRPRT;
     }
     // Never initialize or reselect a different card to recover a failed write.
-    if (!link_healthy() || !app_workers_job_is_current(volume.write_job)) {
+    if (!link_healthy()) return RES_NOTRDY;
+    if (!app_workers_job_is_current(volume.write_job)) {
+        volume.io_failed = true;
+        record_health(0);
         return RES_NOTRDY;
     }
     if (sdmmc_write_sectors(&volume.card, buffer, sector, count) != ESP_OK) {
         volume.io_failed = true;
         return RES_ERROR;
     }
+    record_health(volume.snapshot.attachment);
     return RES_OK;
 }
 
@@ -164,6 +203,7 @@ static DRESULT disk_control(BYTE drive, BYTE cmd, void *buffer)
 
 static void close_volume(void)
 {
+    record_health(0);
     if (volume.drive != FF_DRV_NOT_USED) {
         f_mount(NULL, volume.root, 0);
         ff_diskio_unregister(volume.drive);
@@ -175,30 +215,97 @@ static void close_volume(void)
     volume.drive = FF_DRV_NOT_USED;
 }
 
-static void inspect_filesystem(void)
+vault_repo_result_t sd_vault_guard(const storage_vault_binding_t *binding, bool write)
 {
-    if (volume.snapshot.state != STORAGE_SD_READY) {
-        return;
-    }
+    if (!binding || !binding->attachment || binding->attachment != volume.snapshot.attachment ||
+        !app_workers_job_is_current(binding->job) || volume.snapshot.state != STORAGE_SD_READY ||
+        !link_healthy()) return VAULT_REPO_CANCELLED;
+    if (write && volume.snapshot.read_only) return VAULT_REPO_READ_ONLY;
+    if (write && volume.write_job != binding->job) return VAULT_REPO_CANCELLED;
+    return app_workers_job_is_current(binding->job) ? VAULT_REPO_OK : VAULT_REPO_CANCELLED;
+}
 
-    static const char *const artifact_names[] = {"vault.dat", "vault.bak", "vault.tmp", "vault.bak.tmp"};
-    volume.snapshot.collection = STORAGE_COLLECTION_EMPTY;
-    volume.snapshot.error = ESP_OK;
-    for (size_t i = 0; i < sizeof(artifact_names) / sizeof(artifact_names[0]); i++) {
-        char path[24];
-        snprintf(path, sizeof(path), "%s%s", volume.root, artifact_names[i]);
+vault_repo_result_t storage_vault_begin(storage_vault_binding_t *binding,
+    const app_work_job_t *job, uint64_t attachment, vault_repository_t *repo)
+{
+    if (!binding || !job || !repo || volume.write_job ||
+        (job->kind != APP_WORK_STORAGE_READ && job->kind != APP_WORK_STORAGE_WRITE &&
+         job->kind != APP_WORK_STORAGE_DIAGNOSTIC_READ && job->kind != APP_WORK_STORAGE_DIAGNOSTIC_WRITE))
+        return VAULT_REPO_INVALID;
+    *binding = (storage_vault_binding_t){.job = job, .attachment = attachment};
+    snprintf(binding->directory, sizeof(binding->directory), "%s", volume.root);
+    vault_repo_result_t result = sd_vault_guard(binding, false);
+    if (result != VAULT_REPO_OK) return result;
+    if (job->kind == APP_WORK_STORAGE_WRITE) {
+        if (volume.snapshot.error != ESP_OK) return VAULT_REPO_IO;
+        char legacy[24];
         FILINFO info;
-        FRESULT result = f_stat(path, &info);
-        if (result == FR_OK) {
-            volume.snapshot.collection = STORAGE_COLLECTION_ARTIFACTS;
-            break;
-        }
-        if (result != FR_NO_FILE) {
-            volume.snapshot.collection = STORAGE_COLLECTION_UNKNOWN;
-            volume.snapshot.error = ESP_FAIL;
-            break;
-        }
+        snprintf(legacy, sizeof(legacy), "%svault.bak.tmp", volume.root);
+        FRESULT found = f_stat(legacy, &info);
+        if (found == FR_OK) return VAULT_REPO_CONFLICT;
+        if (found != FR_NO_FILE) return VAULT_REPO_IO;
     }
+    if (job->kind == APP_WORK_STORAGE_WRITE || job->kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE) {
+        if (volume.snapshot.read_only) return VAULT_REPO_READ_ONLY;
+        volume.write_job = job;
+    }
+    sd_vault_bind(binding, repo);
+    return VAULT_REPO_OK;
+}
+
+void storage_vault_end(storage_vault_binding_t *binding)
+{
+    if (binding && binding->job && volume.write_job == binding->job) {
+        if (!app_workers_job_is_current(binding->job)) {
+            volume.io_failed = true;
+            record_health(0);
+        }
+        volume.write_job = NULL;
+        volume.inventory_dirty = true;
+    }
+    if (binding) memset(binding, 0, sizeof(*binding));
+}
+
+static void inspect_filesystem(const app_work_job_t *job)
+{
+    if (volume.snapshot.state != STORAGE_SD_READY) return;
+    volume.snapshot.collection = STORAGE_COLLECTION_UNKNOWN;
+    volume.snapshot.error = ESP_OK;
+    volume.snapshot.legacy_artifact = false;
+    memset(volume.snapshot.artifacts, 0, sizeof(volume.snapshot.artifacts));
+
+    storage_vault_binding_t binding;
+    vault_repository_t repo;
+    vault_repo_result_t result = storage_vault_begin(&binding, job, volume.snapshot.attachment, &repo);
+    if (result == VAULT_REPO_OK) {
+        uint8_t *file = heap_caps_malloc(VAULT_MAX_FILE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (file) {
+            vault_repo_workspace_t workspace = {.file = file, .file_capacity = VAULT_MAX_FILE};
+            vault_repo_inventory_t inventory;
+            result = vault_repo_scan(&repo, &workspace, NULL, &inventory);
+            if (result == VAULT_REPO_OK) {
+                volume.snapshot.collection = STORAGE_COLLECTION_EMPTY;
+                for (unsigned i = 0; i < VAULT_FILE_COUNT; i++) {
+                    volume.snapshot.artifacts[i] = inventory.files[i].state;
+                    if (inventory.files[i].state != VAULT_ARTIFACT_ABSENT)
+                        volume.snapshot.collection = STORAGE_COLLECTION_ARTIFACTS;
+                }
+            }
+            free(file);
+        } else result = VAULT_REPO_CAPACITY;
+        // Recognize a legacy artifact without operating on it.
+        char path[24];
+        snprintf(path, sizeof(path), "%svault.bak.tmp", volume.root);
+        FILINFO info;
+        FRESULT legacy = sd_vault_guard(&binding, false) == VAULT_REPO_OK ? f_stat(path, &info) : FR_NOT_READY;
+        if (legacy == FR_OK) {
+            volume.snapshot.legacy_artifact = true;
+            if (result == VAULT_REPO_OK) volume.snapshot.collection = STORAGE_COLLECTION_ARTIFACTS;
+        } else if (legacy != FR_NO_FILE) result = VAULT_REPO_IO;
+        storage_vault_end(&binding);
+    }
+    if (result != VAULT_REPO_OK) volume.snapshot.error = ESP_FAIL;
+    else volume.inventory_dirty = false;
 
     FATFS *fs;
     DWORD free_clusters;
@@ -213,7 +320,7 @@ static void inspect_filesystem(void)
     }
 }
 
-static void open_volume(void)
+static void open_volume(const app_work_job_t *job)
 {
     const sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     const sdmmc_slot_config_t slot = board_sd_slot();
@@ -275,7 +382,7 @@ static void open_volume(void)
     }
     if (volume.fs.fs_type == FS_FAT32) {
         volume.snapshot.state = STORAGE_SD_READY;
-        inspect_filesystem();
+        inspect_filesystem(job);
     }
 }
 
@@ -337,8 +444,49 @@ static void test_write(const app_work_job_t *job, uint64_t attachment)
     snapshot->cleanup = f_unlink(path) == FR_OK ? ESP_OK : ESP_FAIL;
     volume.write_job = NULL;
     if (!volume.io_failed && app_workers_job_is_current(job)) {
-        inspect_filesystem();
+        inspect_filesystem(job);
     }
+}
+
+static void test_vault_transactions(const app_work_job_t *job, uint64_t attachment)
+{
+    volume.snapshot.vault_test_done = true;
+    storage_vault_binding_t binding;
+    vault_repository_t repo;
+    vault_repo_result_t result = storage_vault_begin(&binding, job, attachment, &repo);
+    if (result != VAULT_REPO_OK) {
+        volume.snapshot.vault_test = result;
+        return;
+    }
+    // Use an exclusively created test directory. Never open a pre-existing
+    // test directory or any root-level vault artifact for mutation.
+    char directory[24];
+    FRESULT created = FR_EXIST;
+    for (unsigned i = 0; i < 100 && created == FR_EXIST; i++) {
+        result = sd_vault_guard(&binding, true);
+        if (result != VAULT_REPO_OK) break;
+        snprintf(directory, sizeof(directory), "%sVTEST%02u", volume.root, i);
+        created = f_mkdir(directory);
+    }
+    if (result == VAULT_REPO_OK && created == FR_OK) {
+        snprintf(binding.directory, sizeof(binding.directory), "%.*s/", (int)sizeof(binding.directory) - 2, directory);
+        result = sd_vault_test(&repo);
+        // Clean only files within the directory created by this request.
+        for (unsigned i = 0; i < VAULT_FILE_COUNT && result == VAULT_REPO_OK; i++) {
+            vault_repo_result_t erased = repo.remove(repo.context, (vault_file_t)i);
+            if (result == VAULT_REPO_OK && erased != VAULT_REPO_OK && erased != VAULT_REPO_MISSING)
+                result = erased;
+        }
+        if (result == VAULT_REPO_OK) {
+            result = sd_vault_guard(&binding, true);
+            if (result == VAULT_REPO_OK && f_unlink(directory) != FR_OK) result = VAULT_REPO_IO;
+        }
+    } else if (result == VAULT_REPO_OK) {
+        result = created == FR_EXIST ? VAULT_REPO_CONFLICT : VAULT_REPO_IO;
+    }
+    storage_vault_end(&binding);
+    volume.snapshot.vault_test = result;
+    if (!volume.io_failed && app_workers_job_is_current(job)) inspect_filesystem(job);
 }
 
 static void publish(sd_volume_result_t *result, app_work_result_t *out)
@@ -365,15 +513,16 @@ void sd_volume_service(const app_work_job_t *job, app_work_result_t *out)
     memcpy(&request, job->bytes, sizeof(request));
 
     if (job->kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE) {
-        test_write(job, request.attachment);
+        if (request.vault_test) test_vault_transactions(job, request.attachment);
+        else test_write(job, request.attachment);
     } else {
         if (request.reinitialize) {
             close_volume();
         }
         if (!volume.host_up) {
-            open_volume();
-        } else if (request.refresh && link_healthy()) {
-            inspect_filesystem();
+            open_volume(job);
+        } else if ((request.refresh || volume.inventory_dirty) && link_healthy()) {
+            inspect_filesystem(job);
         }
     }
     sd_volume_result_t result = {0};

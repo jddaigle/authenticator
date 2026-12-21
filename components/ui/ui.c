@@ -27,6 +27,7 @@ static lv_obj_t *battery_label;
 static lv_obj_t *sd_label;
 static lv_obj_t *sd_scan_button;
 static lv_obj_t *sd_test_button;
+static lv_obj_t *vault_test_button;
 static lv_obj_t *clock_entry;
 static lv_obj_t *clock_message;
 
@@ -276,6 +277,41 @@ static void sd_clicked(lv_event_t *event)
     }
 }
 
+static void vault_test_clicked(lv_event_t *event)
+{
+    (void)event;
+    esp_err_t err = storage_vault_test_start();
+    if (err != ESP_OK) ESP_LOGW(TAG, "Vault test request: %s", esp_err_to_name(err));
+}
+
+static const char *artifact_text(vault_artifact_state_t state)
+{
+    switch (state) {
+    case VAULT_ARTIFACT_ABSENT: return "Absent";
+    case VAULT_ARTIFACT_MALFORMED: return "Malformed";
+    case VAULT_ARTIFACT_UNVERIFIED: return "Needs unlock";
+    case VAULT_ARTIFACT_VERIFIED: return "Verified";
+    case VAULT_ARTIFACT_AUTH_FAILED: return "Auth failed";
+    }
+    return "Unknown";
+}
+
+static const char *vault_test_text(storage_sd_snapshot_t card)
+{
+    if (card.vault_test_running) return "Saving / verifying...";
+    if (!card.vault_test_done) return "Pending";
+    switch (card.vault_test) {
+    case VAULT_REPO_OK: return "Pass";
+    case VAULT_REPO_FULL: return "Card full";
+    case VAULT_REPO_READ_ONLY: return "Read-only";
+    case VAULT_REPO_CANCELLED: return "Cancelled";
+    case VAULT_REPO_CONFLICT: return "Conflict";
+    case VAULT_REPO_CAPACITY: return "Insufficient memory";
+    case VAULT_REPO_AUTH: return "Authentication failed";
+    default: return "Storage error";
+    }
+}
+
 static const char *sd_state_text(storage_sd_snapshot_t card)
 {
     switch (card.state) {
@@ -325,8 +361,9 @@ static void show_sd_snapshot(void)
                           !card.read_only && card.free_bytes > 0;
     set_enabled(sd_scan_button, !card.busy);
     set_enabled(sd_test_button, !card.busy && writable);
+    set_enabled(vault_test_button, !card.busy && writable);
 
-    char line[238];
+    char line[460];
     if (card.state == STORAGE_SD_READY) {
         char total[20] = "Unknown";
         char free[20] = "Unknown";
@@ -336,10 +373,26 @@ static void show_sd_snapshot(void)
         }
         const char *collection = card.collection == STORAGE_COLLECTION_ARTIFACTS ? "Files detected" :
                                  card.collection == STORAGE_COLLECTION_EMPTY ? "No vault files" : "Unknown";
-        snprintf(line, sizeof(line), "MicroSD   %s\nFAT capacity   %s\nFree space      %s\nCollection   %s\n\n"
-                 "Write + sync   %s\nRead + compare   %s\nCleanup   %s",
-                 sd_state_text(card), total, free, collection, test_result(card.write),
-                 test_result(card.read), card.cleanup == ESP_OK ? "OK" : test_result(card.cleanup));
+        if (card.collection == STORAGE_COLLECTION_ARTIFACTS) {
+            if (card.legacy_artifact) collection = "Legacy artifact";
+            else if (card.artifacts[VAULT_FILE_CURRENT] == VAULT_ARTIFACT_ABSENT)
+                collection = card.artifacts[VAULT_FILE_BACKUP] == VAULT_ARTIFACT_ABSENT ?
+                             "Interrupted initialization" : "Current missing";
+            else if (card.artifacts[VAULT_FILE_CURRENT] == VAULT_ARTIFACT_MALFORMED)
+                collection = "Current malformed";
+            else if (card.artifacts[VAULT_FILE_TEMP] != VAULT_ARTIFACT_ABSENT)
+                collection = "Staged file needs review";
+        }
+        snprintf(line, sizeof(line), "MicroSD   %s\nFAT capacity   %s\nFree space      %s\nCollection   %s\n"
+                 "vault.dat   %s\nvault.bak   %s\nvault.tmp   %s\n\n"
+                 "Write + sync   %s\nRead + compare   %s\nCleanup   %s\nVault transaction   %s",
+                 sd_state_text(card), total, free, collection,
+                 card.error == ESP_OK ? artifact_text(card.artifacts[VAULT_FILE_CURRENT]) : "Unknown",
+                 card.error == ESP_OK ? artifact_text(card.artifacts[VAULT_FILE_BACKUP]) : "Unknown",
+                 card.error == ESP_OK ? artifact_text(card.artifacts[VAULT_FILE_TEMP]) : "Unknown",
+                 test_result(card.write),
+                 test_result(card.read), card.cleanup == ESP_OK ? "OK" : test_result(card.cleanup),
+                 vault_test_text(card));
     } else {
         snprintf(line, sizeof(line), "MicroSD   %s\nCapacity unavailable", sd_state_text(card));
     }
@@ -481,6 +534,7 @@ void ui_show_diagnostics(void)
     sd_label = add_label(sd_tab, "");
     sd_scan_button = add_button(sd_tab, "Check card", sd_clicked, NULL);
     sd_test_button = add_button(sd_tab, "Run write and read test", sd_clicked, sd_tab);
+    vault_test_button = add_button(sd_tab, "Run vault transaction test", vault_test_clicked, NULL);
     add_label(sd_tab, "Use a test card. Wait for the result\nbefore removing it.");
     show_sd_snapshot();
 

@@ -135,7 +135,7 @@ and clears plaintext, credentials and DEK with `vault_crypto_clear` on
 lock, cancellation or error. No dynamic allocation or filesystem access
 occurs in the format itself. The caller owns persistence, session checks
 and rate limiting. File writes, readback verification and recovery ordering
-belong to #11. Initialization and recovery-key presentation are later work.
+are implemented in [vault transactions](vault-storage.md). Initialization and recovery-key presentation are later work.
 
 Authenticated sequences identify snapshots but cannot prove freshness.
 An attacker can delete or restore an earlier valid snapshot. Earlier backups

@@ -11,6 +11,8 @@ enum {
     VAULT_MAX_FILE = 512 * 1024,
     VAULT_MAX_SLOTS = 16,
     VAULT_MAX_ACCOUNTS = 256,
+    VAULT_MAX_SCHEMA_BYTES = 4 + TOTP_FIELD_MAX + VAULT_MAX_ACCOUNTS *
+        (22 + 2 * TOTP_FIELD_MAX + TOTP_SECRET_MAX),
     VAULT_HEADER_BYTES = 48,
     VAULT_SLOT_BYTES = 116,
     VAULT_MANIFEST_BYTES = 32,
@@ -74,6 +76,12 @@ vault_result_t vault_create(vault_random_fn rng, void *context,
 // On failure, DEK and plaintext output are cleared. Caller clears both on lock.
 vault_result_t vault_open(const uint8_t *file, size_t length, const vault_access_t *access,
     uint8_t dek[VAULT_KEY_BYTES], uint8_t *payload, size_t capacity, vault_info_t *info);
+
+// Authenticate a snapshot using an already unlocked DEK. The scratch plaintext
+// is cleared before returning, even on success. No records are returned.
+vault_result_t vault_verify(const uint8_t *file, size_t length,
+    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *scratch, size_t capacity,
+    vault_info_t *info);
 
 // Edits require the DEK obtained from a successful open. Outputs are complete
 // candidate snapshots for the eventual transactional storage layer.

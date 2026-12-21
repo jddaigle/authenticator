@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "esp_err.h"
+#include "vault_repository.h"
 
 typedef enum {
     STORAGE_SD_CHECKING,
@@ -32,12 +33,18 @@ typedef struct {
     uint64_t attachment; // Zero means there is no confirmed card connection.
     bool read_only;
     bool busy;
+    vault_artifact_state_t artifacts[VAULT_FILE_COUNT];
+    bool legacy_artifact;
+    bool vault_test_running;
+    bool vault_test_done;
+    vault_repo_result_t vault_test;
 } storage_sd_snapshot_t;
 
 // Main task only. The storage worker owns all SDMMC and filesystem operations.
 void storage_sd_update(void);
 storage_sd_snapshot_t storage_sd_snapshot(void);
 esp_err_t storage_sd_start(bool write_test);
+esp_err_t storage_vault_test_start(void);
 
 esp_err_t storage_rtc_checkpoint_read(time_t *utc);
 esp_err_t storage_rtc_checkpoint_save(time_t utc);

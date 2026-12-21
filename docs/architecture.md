@@ -31,13 +31,13 @@ a pending write against newly inserted media.
 
 In-flight device calls can finish after cancellation. Epochs prevent their
 results from reaching a later session. They do not undo a physical write that
-the driver has already accepted. The Type B socket has no wired card-detect or write-protect switch. The storage worker owns a persistent SDMMC attachment and FatFs disk driver. Health checks run every 250 ms when present and every 1000 ms otherwise. The main task invalidates the session if the most recent health result is a second old. Each new attachment has a new token. The disk driver refuses writes unless the current diagnostic request and card link are valid, including writes caused by close or cleanup. It never reinitializes a card during a write. FAT failure recovery and commit ordering remain in issue #11.
+the driver has already accepted. The Type B socket has no wired card-detect or write-protect switch. The storage worker owns a persistent SDMMC attachment and FatFs disk driver. Health checks run every 250 ms when present and every 1000 ms otherwise. The main task invalidates the session if the most recent health result is a second old. Each new attachment has a new token. The disk driver refuses writes unless the current worker request and card link are valid, including writes caused by close or cleanup. It never reinitializes a card during a write. Worker-side status checks refresh the health deadline during transactions. The [three-file transaction protocol](vault-storage.md) verifies staging and supports explicit backup recovery.
 
-Read-only inspection checks FAT32, capacity, CSD write-protect flags and known vault filenames. Existing artifacts enter a collection-detected state pending authenticated format parsing. Blank media can reach setup state, but creation is deferred to #12. Fast physical swaps between successful checks are not independently observable; the observed interval since last successful response is logged on invalidation.
+Read-only inspection checks FAT32, capacity, CSD write-protect flags and known vault filenames. Existing current snapshots enter a collection-detected state pending authentication. Missing or malformed current snapshots and ambiguous staging enter the recovery-review state. Structural inspection is read-only and cannot establish trust. Blank media can reach setup state, but creation is deferred to #12. Fast physical swaps between successful checks are not independently observable; the observed interval since last successful response is logged on invalidation.
 The hardware diagnostic retains its current explicit MicroSD test button and
 uses the serialized storage worker. Diagnostic and application completions
-have separate polling endpoints on that shared lane. There is no background
-formatting or vault initialization.
+have separate polling endpoints on that shared lane. The vault transaction diagnostic uses a private test directory. There is no background
+formatting or root-level vault initialization.
 
 ## Timing and data ownership
 
