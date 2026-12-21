@@ -1,0 +1,53 @@
+# Application lifecycle
+
+The device still boots into the hardware diagnostics. The application controller
+runs on the main task alongside LVGL and owns a card, session and view epoch.
+The session reducer is independent of ESP-IDF and LVGL. It takes typed events
+and monotonic time, validates transition preconditions, and returns effects to
+the controller. Card classification, vault authentication, camera scanning and
+the production screens will supply events as those features are implemented.
+
+| Boundary | Owns |
+| --- | --- |
+| Session reducer | Application state, setup context, access gates, retry and inactivity deadlines, and epochs |
+| Main-task controller | Monotonic clock, lifecycle effects, worker invalidation and delivery to application code |
+| Worker coordinator | Bounded storage, camera and KDF lanes. Storage reads and writes share a lane |
+| Device adapters | Actual SD mount, RTC, camera and driver operations |
+| LVGL UI | Rendering and user interaction on the main task |
+
+## Events and cancellation
+
+A job and its completion carry the epochs captured at submission. Report a card
+removal before reporting a new insertion, even when both observations occur in
+the same tick. This ensures that an SD card replacement invalidates prior work.
+Lock, reset, removal, media failure and activity expiry end access. Cancellation
+and view changes invalidate work that belonged to the previous interaction.
+A late worker result is discarded before it can cause a transition or update a
+screen. Worker handlers check that a job is current before starting I/O and
+again before mutations. The SD adapter must bind a mutation to the mount and
+card identity established for that operation. It must never remount and retry
+a pending write against newly inserted media.
+
+In-flight device calls can finish after cancellation. Epochs prevent their
+results from reaching a later session. They do not undo a physical write that
+the driver has already accepted. Actual card detection and swap latency are
+tracked in issue #4, and FAT failure recovery and commit ordering in issue #11.
+The hardware diagnostic retains its current explicit MicroSD test button and
+uses the serialized storage worker. Diagnostic and application completions
+have separate polling endpoints on that shared lane. There is no background
+formatting or vault initialization.
+
+## Timing and data ownership
+
+Idle and retry delays use elapsed monotonic time. Idle defaults to 30 seconds
+and can be overridden when the controller is initialized. Clock trust is
+separate application state. An RTC correction cannot grant authentication or
+change a retry or inactivity deadline. Code display requires an authenticated
+session, a current card and trusted time.
+
+The reducer stores state and counters only. Authentication and storage adapters
+own any sensitive buffers they introduce. Register a main-task cleanup handler
+for the controller's clear-input and clear-session effects. Workers separately
+clear their bounded request and result copies after use or cancellation.
+Callers must clear buffers they retain after polling a result. The diagnostic
+screen uses no credential or vault buffers.

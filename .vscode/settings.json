@@ -1,0 +1,8 @@
+{
+  "idf.currentSetup": "${env:HOME}/esp/esp-idf",
+  "idf.openOcdConfigs": ["board/esp32s3-builtin.cfg"],
+  "idf.flashType": "UART",
+  "idf.monitorBaudRate": "115200",
+  "cmake.configureOnOpen": false,
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/compile_commands.json"
+}

@@ -1,0 +1,46 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "ESP-IDF: Build",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/idf.sh",
+      "args": [
+        "build"
+      ],
+      "problemMatcher": "$gcc",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "ESP-IDF: Flash",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/idf.sh",
+      "args": [
+        "flash"
+      ],
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "ESP-IDF: Monitor",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/idf.sh",
+      "args": [
+        "monitor"
+      ],
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "ESP-IDF: Flash and monitor",
+      "type": "process",
+      "command": "${workspaceFolder}/tools/idf.sh",
+      "args": [
+        "flash",
+        "monitor"
+      ],
+      "problemMatcher": "$gcc"
+    }
+  ]
+}

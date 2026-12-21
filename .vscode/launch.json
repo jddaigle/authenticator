@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Attach ESP32-S3 over USB JTAG",
+      "type": "gdbtarget",
+      "request": "attach",
+      "program": "${workspaceFolder}/build/authenticator.elf",
+      "initCommands": ["source ${workspaceFolder}/build/gdbinit/prefix_map"],
+      "runOpenOCD": true
+    }
+  ]
+}

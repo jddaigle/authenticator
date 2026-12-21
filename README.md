@@ -1,0 +1,159 @@
+# Standalone authenticator firmware
+
+Hardware bring-up for the **Waveshare ESP32-S3-Touch-LCD-3.5B (Type B)**.
+The firmware runs an offline LVGL hardware validation application. Use a
+test card and keep real credentials off the device.
+
+## Build on Linux or WSL
+
+Validated with Ubuntu 24.04, Git 2.43, Python 3.12, CMake 3.31.10, Ninja
+1.13.2, ESP-IDF **v5.5.7** and Xtensa GCC 14.4.0. The component manifest
+pins LVGL **8.4.0** to match Waveshare's LVGL 8 port. Keep
+`dependencies.lock` in Git. The first build needs network access to the
+Espressif component registry. Firmware operation requires no service.
+
+For a fresh Ubuntu environment, install the prerequisites once. Skip this
+block if the toolchain is already installed.
+
+```bash
+sudo apt-get update
+sudo apt-get install git wget flex bison gperf python3 python3-pip python3-venv \
+  cmake ninja-build ccache libffi-dev libssl-dev libusb-1.0-0 dfu-util
+mkdir -p ~/esp
+git clone --branch v5.5.7 --depth 1 --recursive --shallow-submodules \
+  https://github.com/espressif/esp-idf.git ~/esp/esp-idf
+~/esp/esp-idf/install.sh esp32s3
+```
+
+From the repository root, run the same wrapper as the VS Code tasks.
+It loads `$IDF_PATH/export.sh`, defaulting to `~/esp/esp-idf/export.sh`.
+
+```bash
+./tools/idf.sh build
+./tools/idf.sh size
+```
+
+Run the application lifecycle and worker queue tests on the host with
+`./tools/test-session.sh`. See [application architecture](docs/architecture.md)
+for the state machine, worker queues, and cancellation contract.
+
+CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
+`build/authenticator.bin`, a bootloader and a partition table. For a fresh
+configuration, move any local `sdkconfig` aside and run
+`./tools/idf.sh fullclean build`. Fullclean alone preserves sdkconfig.
+The System tab and serial log show the firmware version from `version.txt`
+and a UTC timestamp from the build machine. The timestamp refreshes on each
+build, including an incremental build. To reproduce an image, set
+`SOURCE_DATE_EPOCH` to the same Unix timestamp for each build. The project
+uses ESP-IDF reproducible build settings and the generated GDB prefix map
+for source paths.
+
+## Flash and verify
+
+Flashing replaces the firmware and partition table. Back up anything
+needed from the board first. Connect its native USB port with a data
+cable. On WSL, pass the USB device through to Linux and check access to
+both the serial port and the USB JTAG interface. Substitute the actual port.
+
+```bash
+./tools/idf.sh -p /dev/ttyACM0 flash monitor
+```
+
+Exit the monitor with Ctrl+]. If download mode is needed, hold BOOT,
+press and release RESET, then release BOOT. Check the port again.
+
+### On-device checks
+
+| Screen | Procedure and expected result |
+| --- | --- |
+| System | Check the firmware, ESP-IDF and LVGL versions. The RAM rows show free and total byte-addressable heap. The flash rows show detected chip capacity and the unpartitioned space after the last partition. |
+| System | Check the AXP2101 battery detection, USB power-good status and reported battery state. Charge level is the PMU fuel gauge estimate when available. Use the supported battery and connector specified by Waveshare. |
+| System | Scroll to the RTC. An unset or stopped clock shows UTC unavailable. Use **Set UTC** and enter 14 digits as `YYYYMMDDhhmmss` for a UTC date in 2000–2099. Verify that seconds advance and compare with an independent clock. |
+| System | Tap **Save RTC checkpoint**, wait several seconds and restart. Expect **Retention Advanced by … s at boot**. Repeat after turning the board off and restoring power, leaving the documented RTC supply in place. Compare the elapsed time with an independent clock. |
+| System | Wi-Fi should show 2.4 GHz / Off and Bluetooth LE / Off. These are capability and firmware state indicators. This application performs zero radio traffic. |
+| MicroSD | Boot without a card and confirm it is unavailable. With a known-good FAT32 test card inserted before power-on, expect **Detected** and plausible free and total FAT capacity. **Check card** repeats the capacity probe. |
+| MicroSD | Tap **Run write and read test**. Expect **Pass** for Write + sync and Read + compare, then **OK** for cleanup. The test uses a new 512-byte temporary file, closes and reopens it, verifies its bytes and length, removes it and unmounts. Wait for the result before removing the card. |
+| Screen | Tap **Display color test** and step through red, green, blue, white and black. Check orientation, color order, artifacts and stuck pixels. Tap black to return. |
+| Screen | Move a finger to check X/Y. Coordinates use the top-left origin. In **Touch accuracy test**, tap five target centers. A hit is within 18 px of the center. The test reports the measured offset and total; an off-target tap leaves the current target selected. |
+| Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
+
+See [validation results](VALIDATION.md) for build evidence, capability sources
+and pending physical tests.
+
+The RTC needs continuous power to keep time. If USB is the only supply,
+unplugging it can stop the clock even after you save a checkpoint. The
+checkpoint records the last reference time in flash. The clock needs a
+supported main battery or a compatible rechargeable RTC backup battery
+to measure time while USB is disconnected. See the
+[Waveshare board overview](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5B)
+for the battery connectors.
+
+### VS Code
+
+Open this folder in the Linux or WSL window with the recommended Espressif
+ESP-IDF and Microsoft C/C++ extensions. Select the v5.5.7 installation
+with **ESP-IDF: Select Current ESP-IDF Version** if it isn't detected.
+Ctrl+Shift+B builds. **Tasks: Run Task** also offers Flash, Monitor, and
+Flash and monitor. The tasks use IDF port detection. Set `ESPPORT` in the
+environment before opening VS Code if multiple devices are attached.
+
+After flashing the matching build, stop the monitor and use F5 to attach
+GDB via OpenOCD's `board/esp32s3-builtin.cfg`. The attach configuration
+does not flash. Set a breakpoint in `try_target` and tap a touch target to test it.
+IntelliSense uses `build/compile_commands.json`.
+
+## Board wiring and memory
+
+The [Type B overview](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5B)
+specifies ESP32-S3R8, 8 MiB PSRAM and 16 MiB external flash. Pin assignments
+were checked against the [original schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.5B/ESP32-S3-Touch-LCD-3.5B-Schematic.pdf),
+[revision 2.0 schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-3.5B/ESP32-S3-Touch-LCD-3.5B_V2.0.pdf)
+and Waveshare's [07_lvgl_image_sd example](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-3.5B/tree/3698bcafe6f6b331e45cd8a0d9d350ccc4e4f749/examples/esp-idf/07_lvgl_image_sd).
+See its `components/esp_bsp/bsp_{display,i2c,touch,sdcard}.*` and
+`main/main.cpp`. The panel register table in `components/board/panel_init.h`
+comes from that revision's `bsp_display.c`.
+
+| Signal | Connection |
+| --- | --- |
+| AXS15231B QSPI D0, D1, D2, D3 | GPIO 1, 2, 3, 4 respectively |
+| SPI2 clock, CS, active-high backlight | GPIO 5, 12, 6 respectively |
+| I²C0 SCL, SDA | GPIO 7, 8 respectively |
+| LCD reset | TCA9554 at 0x20, EXIO1 low 100 ms then high 200 ms |
+| Capacitive touch | AXS15231B at 0x3B, 400 kHz polling, no interrupt |
+| SDMMC D0, CMD, CLK | GPIO 9, 10, 11 respectively, one-bit mode |
+| SD CS / D3 | EXIO3, unused in one-bit SDMMC mode |
+| RTC and PMU | PCF85063A at 0x51, AXP2101 at 0x34 on I²C0 |
+
+The 40 MHz QSPI driver sends a full RGB565 frame from PSRAM in ten
+48-row DMA transfers. Keep the first transfer at row zero. Driver
+1.0.1~1 uses a continuation command for subsequent rows and takes
+`false` to turn the panel on. Recheck both behaviors when upgrading.
+
+Flash uses QIO at 80 MHz and octal PSRAM runs at 80 MHz. ESP-IDF may
+report DIO for bootloader download before it enables QIO. The partition
+table at 0x8000 reserves 24 KiB for NVS and 4 KiB for PHY data, then one
+4 MiB factory app at 0x10000. Remaining flash is unallocated. This is a
+development layout with no OTA slots or secret partition.
+
+## Architecture and future work
+
+- `main/` sequences startup and owns the LVGL loop.
+- `components/board/` owns pins, buses, panel, touch, display buffers and timing.
+- `components/ui/` renders diagnostics and handles LVGL events.
+- `components/storage/` runs card checks in a worker task and stores the RTC diagnostic checkpoint in NVS.
+- `components/crypto/` and `components/totp/` are empty component boundaries.
+
+The following features are **design work only** and require separate review.
+
+- Generate [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) codes using
+  library HMAC and verify against published test vectors.
+- Protect MicroSD secrets with authenticated encryption from a maintained
+  library. Define key handling, integrity checks and interrupted-update recovery.
+- Define PIN unlock, retry limits, automatic locking and a recovery key
+  flow with offline backup and replacement procedures.
+- Require explicit confirmation before initializing a new card. Distinguish
+  blank media, unreadable media and an existing vault.
+- Design authenticated time synchronization and evaluate offline RTC drift
+  and clock trust before showing codes.
+- Plan ESP32 secure boot and flash encryption for production only.
+  Development builds leave both disabled. Do not burn eFuses during bring-up.

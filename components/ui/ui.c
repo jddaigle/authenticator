@@ -1,0 +1,402 @@
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+#include "board_status.h"
+#include "esp_app_desc.h"
+#include "esp_chip_info.h"
+#include "esp_flash.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_partition.h"
+#include "esp_system.h"
+#include "firmware_build_timestamp.h"
+#include "nvs.h"
+#include "panel_tests.h"
+#include "storage.h"
+#include "ui.h"
+
+static const char *TAG = "hw_diag";
+static lv_obj_t *dashboard;
+static lv_obj_t *memory_label;
+static lv_obj_t *touch_label;
+static lv_obj_t *clock_label;
+static lv_obj_t *persistence_label;
+static lv_obj_t *battery_label;
+static lv_obj_t *sd_label;
+static lv_obj_t *sd_scan_button;
+static lv_obj_t *sd_test_button;
+static lv_obj_t *clock_entry;
+static lv_obj_t *clock_message;
+
+static lv_obj_t *add_label(lv_obj_t *parent, const char *text)
+{
+    lv_obj_t *label = lv_label_create(parent);
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_text(label, text);
+    return label;
+}
+
+static lv_obj_t *add_button(lv_obj_t *parent, const char *text, lv_event_cb_t event, void *context)
+{
+    lv_obj_t *button = lv_btn_create(parent);
+    lv_obj_set_size(button, LV_PCT(100), 39);
+    lv_obj_t *caption = lv_label_create(button);
+    lv_label_set_text(caption, text);
+    lv_obj_center(caption);
+    lv_obj_add_event_cb(button, event, LV_EVENT_CLICKED, context);
+    return button;
+}
+
+static void format_size(char *out, size_t length, uint64_t bytes)
+{
+    const uint64_t mib = 1024u * 1024u;
+    const uint64_t gib = 1024u * mib;
+    uint64_t unit = bytes >= gib ? gib : mib;
+    snprintf(out, length, "%" PRIu64 ".%u %s", bytes / unit,
+             (unsigned)((bytes % unit) * 10 / unit), unit == gib ? "GiB" : "MiB");
+}
+
+static void refresh_memory(lv_obj_t *label)
+{
+    const uint32_t sram = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    const uint32_t psram = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    lv_label_set_text_fmt(label, "Free RAM      %u / %u KiB\nFree PSRAM   %u / %u KiB",
+                          (unsigned)(heap_caps_get_free_size(sram) / 1024),
+                          (unsigned)(heap_caps_get_total_size(sram) / 1024),
+                          (unsigned)(heap_caps_get_free_size(psram) / 1024),
+                          (unsigned)(heap_caps_get_total_size(psram) / 1024));
+}
+
+static void add_flash_status(lv_obj_t *parent)
+{
+    uint32_t physical;
+    if (esp_flash_get_physical_size(NULL, &physical) != ESP_OK) {
+        add_label(parent, "Flash size unavailable");
+        return;
+    }
+
+    uint32_t partition_end = 0;
+    for (esp_partition_iterator_t it = esp_partition_find(ESP_PARTITION_TYPE_ANY,
+                                                         ESP_PARTITION_SUBTYPE_ANY, NULL);
+         it; it = esp_partition_next(it)) {
+        const esp_partition_t *partition = esp_partition_get(it);
+        uint32_t end = partition->address + partition->size;
+        if (end > partition_end) {
+            partition_end = end;
+        }
+    }
+    char flash[20];
+    char spare[20];
+    format_size(flash, sizeof(flash), physical);
+    format_size(spare, sizeof(spare), physical > partition_end ? physical - partition_end : 0);
+    lv_label_set_text_fmt(add_label(parent, ""), "Flash   %s\nUnpartitioned tail   %s", flash, spare);
+}
+
+static void refresh_battery(void)
+{
+    board_battery_t battery;
+    if (board_battery_read(&battery) != ESP_OK) {
+        lv_label_set_text(battery_label, "Battery status unavailable");
+        return;
+    }
+    const char *power = battery.vbus_good ? "USB power good" : "USB power not good";
+    if (!battery.battery_detect_enabled || !battery.battery_present) {
+        lv_label_set_text_fmt(battery_label, "Battery   %s\n%s",
+                              battery.battery_detect_enabled ? "No pack detected" : "Detection off",
+                              power);
+        return;
+    }
+
+    const char *direction = "State unknown";
+    switch (battery.current_direction) {
+    case 0: direction = "Idle"; break;
+    case 1: direction = "Charging"; break;
+    case 2: direction = "Discharging"; break;
+    }
+    if (battery.percent >= 0) {
+        lv_label_set_text_fmt(battery_label, "Battery   %s, %d%%\n%s",
+                              direction, battery.percent, power);
+    } else {
+        lv_label_set_text_fmt(battery_label, "Battery   %s, level unavailable\n%s", direction, power);
+    }
+}
+
+static board_rtc_state_t refresh_clock(time_t *utc)
+{
+    board_rtc_state_t state = board_rtc_read(utc);
+    if (state == BOARD_RTC_RUNNING) {
+        char date[32];
+        struct tm calendar;
+        gmtime_r(utc, &calendar);
+        strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S UTC", &calendar);
+        lv_label_set_text_fmt(clock_label, "PCF85063A   Available\n%s", date);
+    } else {
+        const char *status = state == BOARD_RTC_UNAVAILABLE ? "No I2C response" :
+                             state == BOARD_RTC_STOPPED ? "Clock stopped or lost power" :
+                             "Invalid calendar";
+        lv_label_set_text_fmt(clock_label, "RTC   %s\nUTC unavailable", status);
+    }
+    return state;
+}
+
+static void report_checkpoint(const char *message)
+{
+    lv_label_set_text(persistence_label, message);
+    ESP_LOGI(TAG, "%s", message);
+}
+
+static void evaluate_checkpoint(board_rtc_state_t state, time_t boot_utc)
+{
+    time_t checkpoint;
+    esp_err_t err = storage_rtc_checkpoint_read(&checkpoint);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        report_checkpoint("Retention   No checkpoint");
+    } else if (err != ESP_OK) {
+        report_checkpoint("Retention   Checkpoint unavailable");
+    } else if (state == BOARD_RTC_UNAVAILABLE) {
+        report_checkpoint("Retention   RTC did not respond");
+    } else if (state != BOARD_RTC_RUNNING || boot_utc < checkpoint) {
+        report_checkpoint("Retention   RTC lost or changed time");
+    } else if (boot_utc == checkpoint) {
+        report_checkpoint("Retention   Same second, retry");
+    } else {
+        char message[85];
+        snprintf(message, sizeof(message), "Retention   Advanced by %" PRId64 " s at boot",
+                 (int64_t)(boot_utc - checkpoint));
+        report_checkpoint(message);
+    }
+}
+
+static void save_checkpoint(time_t utc)
+{
+    esp_err_t err = storage_rtc_checkpoint_save(utc);
+    report_checkpoint(err == ESP_OK ? "Retention   Saved, restart to check" :
+                                      "Retention   Save failed");
+}
+
+static void checkpoint_clicked(lv_event_t *event)
+{
+    time_t utc;
+    if (refresh_clock(&utc) == BOARD_RTC_RUNNING) {
+        save_checkpoint(utc);
+    } else {
+        report_checkpoint("Retention   Set a valid UTC time first");
+    }
+}
+
+static void close_clock_editor(lv_event_t *event)
+{
+    lv_scr_load_anim(dashboard, LV_SCR_LOAD_ANIM_NONE, 0, 0, true);
+}
+
+static int decimal_field(const char *digits, size_t length)
+{
+    int number = 0;
+    for (size_t i = 0; i < length; i++) {
+        number = number * 10 + digits[i] - '0';
+    }
+    return number;
+}
+
+static void clock_submit(lv_event_t *event)
+{
+    const char *text = lv_textarea_get_text(clock_entry);
+    if (strlen(text) != 14) {
+        lv_label_set_text(clock_message, "Enter all 14 digits.");
+        return;
+    }
+    struct tm calendar = {
+        .tm_year = decimal_field(text, 4) - 1900,
+        .tm_mon = decimal_field(text + 4, 2) - 1,
+        .tm_mday = decimal_field(text + 6, 2),
+        .tm_hour = decimal_field(text + 8, 2),
+        .tm_min = decimal_field(text + 10, 2),
+        .tm_sec = decimal_field(text + 12, 2),
+    };
+    struct tm normalized = calendar;
+    time_t utc = mktime(&normalized);
+    if (calendar.tm_year < 100 || calendar.tm_year > 199 || utc == (time_t)-1 ||
+        normalized.tm_year != calendar.tm_year || normalized.tm_mon != calendar.tm_mon ||
+        normalized.tm_mday != calendar.tm_mday || normalized.tm_hour != calendar.tm_hour ||
+        normalized.tm_min != calendar.tm_min || normalized.tm_sec != calendar.tm_sec) {
+        lv_label_set_text(clock_message, "Use a valid UTC date in 2000-2099.");
+        return;
+    }
+    if (board_rtc_set(utc) != ESP_OK) {
+        lv_label_set_text(clock_message, "RTC write failed. Check I2C status.");
+        return;
+    }
+    time_t observed;
+    if (refresh_clock(&observed) != BOARD_RTC_RUNNING || observed < utc || observed > utc + 1) {
+        lv_label_set_text(clock_message, "RTC readback failed.");
+        return;
+    }
+    save_checkpoint(observed);
+    close_clock_editor(event);
+}
+
+static void open_clock_editor(lv_event_t *event)
+{
+    lv_obj_t *screen = lv_obj_create(NULL);
+    lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *form = lv_obj_create(screen);
+    lv_obj_set_size(form, LV_PCT(100), 244);
+    lv_obj_set_flex_flow(form, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(form, 10, 0);
+    lv_obj_set_style_pad_row(form, 5, 0);
+    lv_obj_clear_flag(form, LV_OBJ_FLAG_SCROLLABLE);
+
+    add_label(form, "Set UTC\nYYYYMMDDhhmmss");
+    clock_entry = lv_textarea_create(form);
+    lv_obj_set_width(clock_entry, LV_PCT(100));
+    lv_textarea_set_one_line(clock_entry, true);
+    lv_textarea_set_accepted_chars(clock_entry, "0123456789");
+    lv_textarea_set_max_length(clock_entry, 14);
+    lv_textarea_set_placeholder_text(clock_entry, "YYYYMMDDhhmmss");
+    clock_message = add_label(form, "");
+    add_button(form, "Save UTC and checkpoint", clock_submit, NULL);
+    add_button(form, "Cancel", close_clock_editor, NULL);
+
+    lv_obj_t *keyboard = lv_keyboard_create(screen);
+    lv_obj_set_height(keyboard, 224);
+    lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_NUMBER);
+    lv_keyboard_set_textarea(keyboard, clock_entry);
+    lv_obj_add_event_cb(clock_entry, clock_submit, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(clock_entry, close_clock_editor, LV_EVENT_CANCEL, NULL);
+    lv_scr_load(screen);
+}
+
+static void start_sd_check(bool write_test)
+{
+    esp_err_t err = storage_sd_start(write_test);
+    if (err == ESP_OK) {
+        lv_obj_add_state(sd_scan_button, LV_STATE_DISABLED);
+        lv_obj_add_state(sd_test_button, LV_STATE_DISABLED);
+        lv_label_set_text(sd_label, write_test ? "Testing MicroSD..." : "Checking MicroSD...");
+    } else {
+        lv_label_set_text_fmt(sd_label, "Cannot start check\n%s", esp_err_to_name(err));
+    }
+}
+
+static void sd_clicked(lv_event_t *event)
+{
+    start_sd_check(lv_event_get_user_data(event) != NULL);
+}
+
+static const char *test_result(esp_err_t err)
+{
+    return err == ESP_ERR_NOT_FINISHED ? "Pending" : err == ESP_OK ? "Pass" : "Fail";
+}
+
+static void show_sd_result(const storage_sd_result_t *result)
+{
+    lv_obj_clear_state(sd_scan_button, LV_STATE_DISABLED);
+    lv_obj_clear_state(sd_test_button, LV_STATE_DISABLED);
+    if (result->mount != ESP_OK) {
+        const char *status = result->mount == ESP_FAIL ? "FAT mount failed" :
+                             result->mount == ESP_ERR_TIMEOUT ? "No response" : "Card unavailable";
+        lv_label_set_text_fmt(sd_label, "MicroSD   %s\n%s\nCapacity unavailable\nWrite / read   Skipped",
+                              status, esp_err_to_name(result->mount));
+        return;
+    }
+    char total[20] = "Unknown";
+    char free[20] = "Unknown";
+    if (result->space == ESP_OK) {
+        format_size(total, sizeof(total), result->total_bytes);
+        format_size(free, sizeof(free), result->free_bytes);
+    }
+    lv_label_set_text_fmt(sd_label, "MicroSD   Detected\nFAT capacity   %s\nFree space      %s\n\n"
+                          "Write + sync   %s\nRead + compare   %s\nCleanup   %s",
+                          total, free, test_result(result->write), test_result(result->read),
+                          result->cleanup == ESP_OK ? "OK" : esp_err_to_name(result->cleanup));
+}
+
+static void refresh_fast(lv_timer_t *timer)
+{
+    storage_sd_result_t card;
+    if (storage_sd_poll(&card)) {
+        show_sd_result(&card);
+    }
+    board_touch_t touch = board_touch_status();
+    char line[48] = "Touch   Awaiting first contact";
+    if (touch.sampled) {
+        snprintf(line, sizeof(line), "Touch   X %d   Y %d   %s", touch.x, touch.y,
+                 touch.pressed ? "Down" : "Last");
+    }
+    if (strcmp(lv_label_get_text(touch_label), line) != 0) {
+        lv_label_set_text(touch_label, line);
+    }
+}
+
+static void refresh_slow(lv_timer_t *timer)
+{
+    lv_obj_t *tabs = timer->user_data;
+    if (lv_scr_act() == dashboard && lv_tabview_get_tab_act(tabs) == 0) {
+        time_t utc;
+        refresh_clock(&utc);
+        refresh_battery();
+        refresh_memory(memory_label);
+    }
+}
+
+static void setup_page(lv_obj_t *page)
+{
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(page, 14, 0);
+    lv_obj_set_style_pad_row(page, 12, 0);
+}
+
+void ui_show_diagnostics(void)
+{
+    // Capture the RTC before any screen interaction can modify it.
+    time_t boot_utc = 0;
+    board_rtc_state_t boot_rtc = board_rtc_read(&boot_utc);
+    dashboard = lv_scr_act();
+    lv_obj_t *tabs = lv_tabview_create(dashboard, LV_DIR_TOP, 47);
+    lv_obj_t *sys_tab = lv_tabview_add_tab(tabs, "System");
+    lv_obj_t *sd_tab = lv_tabview_add_tab(tabs, "MicroSD");
+    lv_obj_t *test_tab = lv_tabview_add_tab(tabs, "Screen");
+    // Keep slider, coordinate tests and vertical scrolling independent of tab gestures.
+    lv_obj_clear_flag(lv_tabview_get_content(tabs), LV_OBJ_FLAG_SCROLLABLE);
+    setup_page(sys_tab);
+    setup_page(sd_tab);
+    setup_page(test_tab);
+
+    add_label(sys_tab, "Waveshare Type B  /  Diagnostics");
+    const char *firmware_version = esp_app_get_description()->version;
+    ESP_LOGI(TAG, "Firmware %s, built %s", firmware_version, FIRMWARE_BUILD_TIMESTAMP);
+    lv_label_set_text_fmt(add_label(sys_tab, ""),
+                          "Firmware   %s\nBuilt   %s\nESP-IDF     %s\nLVGL        %d.%d.%d",
+                          firmware_version, FIRMWARE_BUILD_TIMESTAMP, esp_get_idf_version(),
+                          LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
+    memory_label = add_label(sys_tab, "");
+    refresh_memory(memory_label);
+    add_flash_status(sys_tab);
+
+    esp_chip_info_t chip;
+    esp_chip_info(&chip);
+    lv_label_set_text_fmt(add_label(sys_tab, ""), "Wi-Fi   %s\nBluetooth   %s",
+                          chip.features & CHIP_FEATURE_WIFI_BGN ? "2.4 GHz / Off" : "Unavailable",
+                          chip.features & CHIP_FEATURE_BLE ? "LE / Off" : "Unavailable");
+
+    battery_label = add_label(sys_tab, "");
+    refresh_battery();
+    clock_label = add_label(sys_tab, "");
+    time_t utc;
+    refresh_clock(&utc);
+    persistence_label = add_label(sys_tab, "");
+    evaluate_checkpoint(boot_rtc, boot_utc);
+    add_button(sys_tab, "Set UTC", open_clock_editor, NULL);
+    add_button(sys_tab, "Save RTC checkpoint", checkpoint_clicked, NULL);
+
+    sd_label = add_label(sd_tab, "");
+    sd_scan_button = add_button(sd_tab, "Check card", sd_clicked, NULL);
+    sd_test_button = add_button(sd_tab, "Run write and read test", sd_clicked, sd_tab);
+    add_label(sd_tab, "Use a test card. Wait for the result\nbefore removing it.");
+    start_sd_check(false);
+
+    touch_label = add_label(test_tab, "Touch   Awaiting first contact");
+    panel_tests_add(test_tab);
+    lv_timer_create(refresh_fast, 100, NULL);
+    lv_timer_create(refresh_slow, 1000, tabs);
+}

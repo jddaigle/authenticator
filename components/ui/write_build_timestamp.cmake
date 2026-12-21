@@ -1,0 +1,13 @@
+string(TIMESTAMP build_timestamp "%Y-%m-%d %H:%M:%S UTC" UTC)
+if(build_timestamp STREQUAL "")
+    message(FATAL_ERROR "Could not generate the firmware build timestamp")
+endif()
+
+set(header "#pragma once\n#define FIRMWARE_BUILD_TIMESTAMP \"${build_timestamp}\"\n")
+if(EXISTS "${OUTPUT}")
+    file(READ "${OUTPUT}" previous)
+    if(previous STREQUAL header)
+        return()
+    endif()
+endif()
+file(WRITE "${OUTPUT}" "${header}")
