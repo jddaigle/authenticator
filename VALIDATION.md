@@ -110,3 +110,13 @@ invalidated 260 ms after the last successful status check; the physical
 extraction instant is unavailable. The card reattached successfully and
 the tester confirmed the diagnostic worked. No unexpected reset was seen
 in the captured sequence.
+
+## TOTP and account provisioning (#8)
+
+- `./tools/test-totp.sh` passed all 18 RFC 6238 and ten RFC 4226 vectors,
+  canonical Base32, URI validation, manual input, leading zeros, post-2038
+  timestamps, countdown and session access checks using bundled Mbed TLS.
+- `./tools/test-session.sh` passed all four existing suites.
+- `./tools/idf.sh build` passed with the TOTP component compiled. The
+  diagnostic UI does not expose secret entry or codes; authenticated vault
+  integration and target-side execution of production TOTP remain pending.

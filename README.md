@@ -34,7 +34,9 @@ It loads `$IDF_PATH/export.sh`, defaulting to `~/esp/esp-idf/export.sh`.
 ```
 
 Run the application lifecycle and worker queue tests on the host with
-`./tools/test-session.sh`. See [application architecture](docs/architecture.md)
+`./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
+`./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
+with the selected ESP-IDF checkout. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -143,12 +145,13 @@ development layout with no OTA slots or secret partition.
 - `components/board/` owns pins, buses, panel, touch, display buffers and timing.
 - `components/ui/` renders diagnostics and handles LVGL events.
 - `components/storage/` runs card checks in a worker task and stores the RTC diagnostic checkpoint in NVS.
-- `components/crypto/` and `components/totp/` are empty component boundaries.
+- `components/totp/` implements strict account provisioning and RFC TOTP generation.
+- `components/crypto/` reserves future vault interfaces.
 
 The following features are **design work only** and require separate review.
 
-- Generate [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238) codes using
-  library HMAC and verify against published test vectors.
+- Integrate the RFC-tested TOTP engine with authenticated vault accounts and
+  the production screens.
 - Protect MicroSD secrets with authenticated encryption from a maintained
   library. Define key handling, integrity checks and interrupted-update recovery.
 - Define PIN unlock, retry limits, automatic locking and a recovery key

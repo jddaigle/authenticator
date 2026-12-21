@@ -10,7 +10,8 @@ panel changes against the pinned example and schematics linked in README.md.
 Keep pin assignments, bus setup and LVGL driver callbacks in
 `components/board`. Keep widgets in `ui`, filesystem access in `storage`
 and startup in `main`. Only the main task should call LVGL.
-The empty `crypto` and `totp` components reserve future interfaces.
+The `totp` component implements account provisioning validation and TOTP.
+The empty `crypto` component reserves future vault interfaces.
 Keep the README roadmap separate from the diagnostic firmware.
 
 ## Build and review
