@@ -180,6 +180,7 @@ static void test_diagnostic_storage_result_ownership(void)
     const app_work_kind_t pairs[][2] = {
         {APP_WORK_STORAGE_DIAGNOSTIC_READ, APP_WORK_STORAGE_READ},
         {APP_WORK_STORAGE_WRITE, APP_WORK_STORAGE_DIAGNOSTIC_WRITE},
+        {APP_WORK_KDF_DIAGNOSTIC, APP_WORK_KDF},
     };
     for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
         app_work_kind_t owner = pairs[i][0];

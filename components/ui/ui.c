@@ -14,6 +14,7 @@
 #include "panel_tests.h"
 #include "storage.h"
 #include "totp_diagnostic.h"
+#include "crypto_tests.h"
 #include "ui.h"
 
 static const char *TAG = "hw_diag";
@@ -350,6 +351,7 @@ static void show_sd_snapshot(void)
 static void refresh_fast(lv_timer_t *timer)
 {
     show_sd_snapshot();
+    crypto_tests_update();
     board_touch_t touch = board_touch_status();
     char line[48] = "Touch   Awaiting first contact";
     if (touch.sampled) {
@@ -493,6 +495,7 @@ void ui_show_diagnostics(void)
     totp_code_label = add_label(totp_tab, "------");
     lv_obj_set_style_text_font(totp_code_label, &lv_font_montserrat_20, 0);
     totp_countdown_label = add_label(totp_tab, "");
+    crypto_tests_add(totp_tab);
     run_totp_selftest(NULL);
     refresh_totp_demo();
     lv_timer_create(refresh_fast, 100, NULL);

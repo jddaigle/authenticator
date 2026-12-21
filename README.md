@@ -36,7 +36,8 @@ It loads `$IDF_PATH/export.sh`, defaulting to `~/esp/esp-idf/export.sh`.
 Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
-with the selected ESP-IDF checkout. See [application architecture](docs/architecture.md)
+with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
+cryptography interoperability and failure tests. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -80,6 +81,25 @@ press and release RESET, then release BOOT. Check the port again.
 | Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
 
 The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the known vault artifact names, including long filenames, and performs no writes.
+
+### Crypto self-test
+
+Open the **TOTP** tab, scroll down and tap **Crypto self-test**. It runs
+on a background worker using public test fixtures. It tests the crypto
+library and our key derivation and encryption interfaces without needing
+an account, an encrypted vault, or a provisioned device key.
+
+| Result | What it means |
+| --- | --- |
+| Crypto fixtures 14/14 | The PIN/device and recovery key derivation outputs match independent expected values. AES-256-GCM encryption matches a known answer. Decryption rejects altered ciphertext, tags, metadata and wrong keys. Provider failures are handled without returning usable output. |
+| PIN benchmark OK, elapsed ms | Time taken on this ESP32-S3 to derive a device KEK at 100,000 PBKDF2-HMAC-SHA256 iterations using a public mock device root. This measurement helps choose a practical PIN work factor. The benchmark does not verify an actual user PIN. |
+| RNG smoke test PASS | The ESP32 hardware entropy provider generated two different 32-byte buffers. This checks basic operation and is not a statistical entropy or security certification. |
+
+The test does not write eFuses, create a vault, preserve a test key in
+storage, or change the board's security configuration. The real protected
+eFuse HMAC provider requires a separately provisioned test device. Only
+test results and timings are logged. See [crypto implementation](docs/crypto.md)
+for the algorithms, provider boundaries and host test command.
 
 See [validation results](VALIDATION.md) for build evidence, capability sources
 and pending physical tests.
@@ -146,7 +166,7 @@ development layout with no OTA slots or secret partition.
 - `components/ui/` renders diagnostics and handles LVGL events.
 - `components/storage/` runs card checks in a worker task and stores the RTC diagnostic checkpoint in NVS.
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
-- `components/crypto/` reserves future vault interfaces.
+- `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
 
 The following features are **design work only** and require separate review.
 

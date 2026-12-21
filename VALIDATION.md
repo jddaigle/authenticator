@@ -128,3 +128,20 @@ writes verified. The ESP32 boot log reported `TOTP self-test PASS:
 RFC6238=18/18 RFC4226=10/10 parser=9/9` and successfully attached the FAT32
 card. This verifies execution with target Mbed TLS. Visual comparison of the
 live public-fixture code and countdown remains a manual test.
+
+## Cryptographic providers (#9)
+
+- Host crypto tests passed fixed device and recovery derivation vectors,
+  AES-GCM known-answer and round-trip checks, tampered key, nonce, AAD,
+  ciphertext and tag rejection, provider failures and fresh nonce requests.
+- TOTP and lifecycle/worker suites passed. The target diagnostic build linked
+  successfully with HKDF enabled, secure boot and flash encryption disabled.
+- The diagnostic exposes a public-fixture self-test and a provisional
+  100,000-iteration PIN benchmark. Production key provisioning, eFuse HMAC
+  testing with a protected root, vault serialization and retry policy
+  remain separate work.
+
+The #9 diagnostic build stamped `2026-12-21 20:17:14 UTC` was flashed.
+All three writes verified, and startup passed the TOTP self-test and mounted
+the FAT32 card. No unexpected reset appeared in the boot capture. The
+crypto self-test button still requires tester interaction.

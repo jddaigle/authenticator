@@ -125,5 +125,6 @@ bool app_controller_poll(app_work_kind_t lane, app_work_result_t *result)
     return initialized &&
            lane != APP_WORK_STORAGE_DIAGNOSTIC_READ &&
            lane != APP_WORK_STORAGE_DIAGNOSTIC_WRITE &&
+           lane != APP_WORK_KDF_DIAGNOSTIC &&
            app_workers_poll(lane, result);
 }

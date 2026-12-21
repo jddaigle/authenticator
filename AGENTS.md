@@ -11,7 +11,8 @@ Keep pin assignments, bus setup and LVGL driver callbacks in
 `components/board`. Keep widgets in `ui`, filesystem access in `storage`
 and startup in `main`. Only the main task should call LVGL.
 The `totp` component implements account provisioning validation and TOTP.
-The empty `crypto` component reserves future vault interfaces.
+The `crypto` component provides vetted library primitives and explicit entropy
+and device-root providers. Vault serialization is separate.
 Keep the README roadmap separate from the diagnostic firmware.
 
 ## Build and review

@@ -20,6 +20,7 @@ typedef enum {
     APP_WORK_KDF,
     APP_WORK_STORAGE_DIAGNOSTIC_READ,
     APP_WORK_STORAGE_DIAGNOSTIC_WRITE,
+    APP_WORK_KDF_DIAGNOSTIC,
 } app_work_kind_t;
 
 typedef struct {
@@ -55,7 +56,7 @@ bool app_workers_init(void);
 void app_workers_set_epochs(uint64_t card_epoch, uint64_t session_epoch, uint64_t view_epoch);
 bool app_workers_submit(app_work_kind_t kind, app_work_handler_t handler,
                         const void *input, size_t input_size);
-// Storage diagnostics and application storage share one lane for admission.
+// Diagnostic storage and KDF jobs share their corresponding application lane.
 // Poll and pending see only work in the caller's family. Either read or write
 // kind in a family selects that family's work, and result kind identifies the
 // actual operation. A false poll leaves out untouched.

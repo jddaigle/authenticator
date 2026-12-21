@@ -55,6 +55,7 @@ static worker_lane_t *lane_for(app_work_kind_t kind)
     case APP_WORK_CAMERA:
         return &lanes[CAMERA_LANE];
     case APP_WORK_KDF:
+    case APP_WORK_KDF_DIAGNOSTIC:
         return &lanes[KDF_LANE];
     }
     return NULL;
@@ -63,12 +64,13 @@ static worker_lane_t *lane_for(app_work_kind_t kind)
 static bool is_diagnostic(app_work_kind_t kind)
 {
     return kind == APP_WORK_STORAGE_DIAGNOSTIC_READ ||
-           kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE;
+           kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE ||
+           kind == APP_WORK_KDF_DIAGNOSTIC;
 }
 
 static bool same_family(app_work_kind_t first, app_work_kind_t second)
 {
-    // Calls already share a lane, so only the storage families can differ.
+    // Calls already share a lane, so only the diagnostic/application families can differ.
     return is_diagnostic(first) == is_diagnostic(second);
 }
 
