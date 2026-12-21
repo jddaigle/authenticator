@@ -2,6 +2,7 @@
 
 #include <string.h>
 #include "mbedtls/gcm.h"
+#include "mbedtls/constant_time.h"
 #include "mbedtls/hkdf.h"
 #include "mbedtls/md.h"
 #include "mbedtls/pkcs5.h"
@@ -156,4 +157,27 @@ vault_crypto_result_t vault_decrypt(const uint8_t key[VAULT_KEY_BYTES],
         return err == MBEDTLS_ERR_GCM_AUTH_FAILED ? VAULT_CRYPTO_AUTH_FAILED : VAULT_CRYPTO_FAILED;
     }
     return VAULT_CRYPTO_OK;
+}
+
+vault_crypto_result_t vault_manifest_mac(const uint8_t dek[VAULT_KEY_BYTES],
+    const uint8_t vault_id[VAULT_ID_BYTES], const uint8_t *data, size_t length,
+    uint8_t mac[VAULT_KEY_BYTES])
+{
+    static const uint8_t domain[] = "TOTP-MANIFEST-v1";
+    uint8_t key[VAULT_KEY_BYTES];
+    if (!mac) return VAULT_CRYPTO_INVALID;
+    vault_crypto_clear(mac, VAULT_KEY_BYTES);
+    if (!dek || !vault_id || !data || !length || length > VAULT_CRYPTO_MAX_PAYLOAD)
+        return VAULT_CRYPTO_INVALID;
+    int err = derive(dek, vault_id, domain, sizeof(domain) - 1, key);
+    if (!err) err = mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                                   key, sizeof(key), data, length, mac);
+    vault_crypto_clear(key, sizeof(key));
+    if (err) vault_crypto_clear(mac, VAULT_KEY_BYTES);
+    return err ? VAULT_CRYPTO_FAILED : VAULT_CRYPTO_OK;
+}
+
+bool vault_manifest_equal(const uint8_t a[VAULT_KEY_BYTES], const uint8_t b[VAULT_KEY_BYTES])
+{
+    return mbedtls_ct_memcmp(a, b, VAULT_KEY_BYTES) == 0;
 }

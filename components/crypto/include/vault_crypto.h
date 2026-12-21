@@ -59,6 +59,11 @@ vault_crypto_result_t vault_decrypt(const uint8_t key[VAULT_KEY_BYTES],
     const uint8_t nonce[VAULT_NONCE_BYTES], const uint8_t tag[VAULT_TAG_BYTES],
     uint8_t *plain);
 
+// HKDF-derived HMAC-SHA256 over the exact serialized snapshot prefix.
+vault_crypto_result_t vault_manifest_mac(const uint8_t dek[VAULT_KEY_BYTES],
+    const uint8_t vault_id[VAULT_ID_BYTES], const uint8_t *data, size_t length,
+    uint8_t mac[VAULT_KEY_BYTES]);
+bool vault_manifest_equal(const uint8_t a[VAULT_KEY_BYTES], const uint8_t b[VAULT_KEY_BYTES]);
 #ifdef __cplusplus
 }
 #endif

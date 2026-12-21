@@ -54,6 +54,8 @@ totp_result_t totp_parse_uri(totp_text_t uri, totp_account_t *out);
 totp_result_t totp_parse_manual(totp_text_t issuer, totp_text_t account,
                                totp_text_t secret, totp_algorithm_t algorithm,
                                unsigned digits, unsigned period, totp_account_t *out);
+totp_result_t totp_validate_field(totp_text_t text, bool required);
+bool totp_parameters_valid(totp_algorithm_t algorithm, unsigned digits, unsigned period);
 void totp_account_clear(totp_account_t *account);
 bool totp_same_identity(const totp_account_t *a, const totp_account_t *b);
 

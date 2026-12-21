@@ -1,7 +1,6 @@
 # Cryptographic providers (#9)
 
-This component implements the V1 primitives without defining a vault file
-format or provisioning keys. Mbed TLS supplies AES-256-GCM, PBKDF2-HMAC-SHA256,
+This component implements the V1 primitives used by the [vault format](vault-format.md). Key provisioning remains separate. Mbed TLS supplies AES-256-GCM, PBKDF2-HMAC-SHA256,
 HKDF-SHA256 and secure zeroization. The application receives explicit
 provider callbacks for random bytes and device-root HMAC. The mock HMAC root
 is confined to the public diagnostic fixtures. Production has no software
@@ -26,13 +25,13 @@ provisional. The actual production policy and persistent throttling need
 review in the vault/login work. Fixed-size fields prevent ambiguous
 concatenation. The caller generates independent IDs, salts and keys through
 the RNG provider. The device ID is a public lookup value and its generation
-belongs to the vault/device metadata implementation.
+belongs to the device metadata implementation.
 
 ## Encryption and entropy
 
 Each AES-GCM encryption obtains a fresh 12-byte nonce from the supplied RNG,
 and produces a 16-byte tag. Supply canonical authenticated metadata as AAD
-when the vault format lands. Decryption only returns success after the tag
+as defined in the vault format. Decryption only returns success after the tag
 is verified, and clears the output on authentication failure. Buffers must
 have the specified capacities and must be disjoint. Callers own the
 lifetime of keys and plaintext. The component clears intermediate PIN

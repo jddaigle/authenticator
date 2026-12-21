@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format and corruption tests. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -167,13 +167,14 @@ development layout with no OTA slots or secret partition.
 - `components/storage/` runs card checks in a worker task and stores the RTC diagnostic checkpoint in NVS.
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
 - `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
+- `components/vault/` implements the authenticated V1 snapshot codec, device and recovery slots, and encrypted account payload. See [vault format](docs/vault-format.md).
 
 The following features are **design work only** and require separate review.
 
 - Integrate the RFC-tested TOTP engine with authenticated vault accounts and
   the production screens.
-- Protect MicroSD secrets with authenticated encryption from a maintained
-  library. Define key handling, integrity checks and interrupted-update recovery.
+- Integrate authenticated vault snapshots with MicroSD persistence, readback
+  verification and interrupted-update recovery.
 - Define PIN unlock, retry limits, automatic locking and a recovery key
   flow with offline backup and replacement procedures.
 - Require explicit confirmation before initializing a new card. Distinguish

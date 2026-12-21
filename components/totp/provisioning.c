@@ -83,7 +83,7 @@ static bool valid_utf8(const char *text, size_t length)
     return true;
 }
 
-static totp_result_t copy_field(totp_text_t text, char *out, bool required)
+totp_result_t totp_validate_field(totp_text_t text, bool required)
 {
     if (text.length > TOTP_FIELD_MAX) return TOTP_TOO_LONG;
     if (text.length == 0) return required ? TOTP_INVALID_INPUT : TOTP_OK;
@@ -94,9 +94,17 @@ static totp_result_t copy_field(totp_text_t text, char *out, bool required)
         if (text.data[i] != ' ') nonspace = true;
     }
     if (!nonspace) return TOTP_INVALID_INPUT;
-    memcpy(out, text.data, text.length);
-    out[text.length] = 0;
     return TOTP_OK;
+}
+
+static totp_result_t copy_field(totp_text_t text, char *out, bool required)
+{
+    totp_result_t result = totp_validate_field(text, required);
+    if (result == TOTP_OK && text.length) {
+        memcpy(out, text.data, text.length);
+        out[text.length] = 0;
+    }
+    return result;
 }
 
 totp_result_t totp_parse_manual(totp_text_t issuer, totp_text_t account,

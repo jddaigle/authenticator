@@ -12,6 +12,7 @@ the production screens will supply events as those features are implemented.
 | Session reducer | Application state, setup context, access gates, retry and inactivity deadlines, and epochs |
 | Main-task controller | Monotonic clock, lifecycle effects, worker invalidation and delivery to application code |
 | Worker coordinator | Bounded storage, camera and KDF lanes. Storage reads and writes share a lane |
+| Vault codec | Bounded binary snapshots, authenticated key slots, manifest and encrypted account payload |
 | Device adapters | Actual SD mount, RTC, camera and driver operations |
 | LVGL UI | Rendering and user interaction on the main task |
 
