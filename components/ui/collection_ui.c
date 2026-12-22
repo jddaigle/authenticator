@@ -356,6 +356,35 @@ static void header(void)
     if (!collection_retry_available()) label(screen, "Retry storage unavailable");
 }
 
+LV_FONT_DECLARE(account_name_font);
+
+static void pin_progress(const char *message)
+{
+    static const uint8_t hourglass_bits[] = {
+        0x7f, 0xfe, 0x7f, 0xfe, 0x30, 0x0c, 0x30, 0x0c,
+        0x38, 0x1c, 0x1c, 0x38, 0x0e, 0x70, 0x07, 0xe0,
+        0x03, 0xc0, 0x01, 0x80, 0x01, 0x80, 0x03, 0xc0,
+        0x07, 0xe0, 0x0c, 0x30, 0x18, 0x18, 0x31, 0x8c,
+        0x33, 0xcc, 0x37, 0xec, 0x7f, 0xfe, 0x7f, 0xfe,
+    };
+    static const lv_img_dsc_t hourglass = {
+        .header = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = 16, .h = 20},
+        .data_size = sizeof(hourglass_bits), .data = hourglass_bits,
+    };
+    lv_color_t green = lv_color_hex(0xB5F52B);
+    lv_obj_t *group = ui_flow(screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 12);
+    lv_obj_set_flex_grow(group, 1);
+    lv_obj_set_flex_align(group, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *icon = lv_img_create(group);
+    lv_img_set_src(icon, &hourglass);
+    lv_obj_set_style_img_recolor(icon, green, 0);
+    lv_obj_set_style_img_recolor_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_t *caption = label(group, message);
+    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(caption, &account_name_font, 0);
+    lv_obj_set_style_text_color(caption, green, 0);
+}
+
 static void render(void)
 {
     app_state_t state = app_controller_session()->state;
@@ -366,13 +395,16 @@ static void render(void)
     mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
     bool scanning = state == APP_STATE_SCAN_ACCOUNT;
+    bool reading_pin = (state == APP_STATE_LOCKED || state == APP_STATE_WRONG_PIN) &&
+        collection_read_pending();
+    bool pin_pending = reading_pin || state == APP_STATE_UNLOCKING;
     bool account_home = state == APP_STATE_UNLOCKED || state == APP_STATE_CLOCK_INVALID;
     bool account_editor = state == APP_STATE_MANUAL_ACCOUNT || state == APP_STATE_EDIT_ACCOUNT ||
         state == APP_STATE_CONFIRM_ACCOUNT || state == APP_STATE_CONFIRM_DELETE;
     lv_obj_set_style_pad_all(screen, scanning ? 0 : 12, 0);
-    if (scanning || account_home) lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    if (scanning || account_home || pin_pending) lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     else lv_obj_add_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    if (!scanning) {
+    if (!scanning && !pin_pending) {
         header();
     }
     switch (state) {
@@ -408,9 +440,8 @@ static void render(void)
         break;
     case APP_STATE_LOCKED:
     case APP_STATE_WRONG_PIN:
-        if (collection_read_pending()) {
-            label(screen, "Reading collection...");
-            ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
+        if (reading_pin) {
+            pin_progress("Reading collection...");
         } else {
             label(screen, "Unlock collection");
             if (collection_root_available() && collection_retry_available()) keypad("Unlock", false);
@@ -421,8 +452,7 @@ static void render(void)
         status = label(screen, "");
         break;
     case APP_STATE_UNLOCKING:
-        label(screen, "Verifying PIN...");
-        ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        pin_progress("Verifying PIN...");
         break;
     case APP_STATE_SAVING:
         label(screen, "Saving and verifying collection...");
@@ -453,7 +483,7 @@ static void render(void)
         label(screen, "Collection detected. Reinsert the card to check its device slot.");
         break;
     }
-    if (!scanning && !account_home && !account_editor && state != APP_STATE_SAVING &&
+    if (!scanning && !pin_pending && !account_home && !account_editor && state != APP_STATE_SAVING &&
         state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
         ui_button(screen, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
     drawn_state = state;
