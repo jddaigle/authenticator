@@ -79,6 +79,7 @@ static void consume_classification(uint64_t now)
     }
 
     app_event_kind_t kind = APP_EVENT_MOUNT_FAILED;
+    uint64_t retry_delay = 0;
     if (work.size == sizeof(sd_volume_result_t)) {
         sd_volume_result_t result;
         memcpy(&result, work.bytes, sizeof(result));
@@ -97,13 +98,18 @@ static void consume_classification(uint64_t now)
                 bool needs_review = card->legacy_artifact ||
                     card->artifacts[VAULT_FILE_CURRENT] != VAULT_ARTIFACT_UNVERIFIED ||
                     card->artifacts[VAULT_FILE_TEMP] != VAULT_ARTIFACT_ABSENT;
-                kind = needs_review ? APP_EVENT_MOUNT_CORRUPT : APP_EVENT_MOUNT_EXISTING;
+                if (needs_review) kind = APP_EVENT_MOUNT_CORRUPT;
+                else if (result.classification_ok) {
+                    kind = result.device_registered ? APP_EVENT_MOUNT_REGISTERED : APP_EVENT_MOUNT_UNREGISTERED;
+                    retry_delay = result.retry_delay_ms;
+                }
             }
         }
     }
 
     const app_event_t event = {
         .kind = kind,
+        .retry_delay_ms = retry_delay,
         .epoch = {.card = work.card_epoch, .session = work.session_epoch, .view = work.view_epoch},
     };
     app_controller_dispatch(event, NULL);
@@ -205,4 +211,11 @@ esp_err_t storage_vault_test_start(void)
     display.vault_test_running = true;
     display.vault_test_done = false;
     return ESP_OK;
+}
+
+void storage_sd_retry_mount(void)
+{
+    if (presence.attachment && !app_workers_pending(APP_WORK_STORAGE_READ) &&
+        !app_workers_pending(APP_WORK_STORAGE_DIAGNOSTIC_READ))
+        dispatch_mount(APP_EVENT_RETRY_MOUNT, presence.attachment);
 }

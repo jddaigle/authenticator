@@ -53,6 +53,10 @@ int main(void)
     assert(length == sizeof(expected_snapshot) && !memcmp(file, expected_snapshot, length));
     assert(vault_open(file, length, &device, dek, opened, sizeof(opened), &info) == VAULT_OK);
     assert(info.sequence == 1 && info.generation == 1 && info.slots == 2);
+    assert(vault_device_slot(file, length, device.device_id, &info) == VAULT_OK);
+    uint8_t unknown_device[VAULT_ID_BYTES] = {0};
+    assert(vault_device_slot(file, length, unknown_device, &info) == VAULT_NO_SLOT);
+
     assert(!memcmp(opened, payload, payload_length));
     memcpy(saved_dek, dek, sizeof(dek));
     assert(vault_open(file, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_OK);
@@ -92,7 +96,7 @@ int main(void)
     damaged[296] ^= 1;
     assert(vault_manifest_mac(saved_dek, damaged + 12, damaged, length - 32,
                               damaged + length - 32) == VAULT_CRYPTO_OK);
-    assert(vault_open(damaged, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_AUTH_FAILED);
+    assert(vault_open(damaged, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_INTEGRITY_FAILED);
     assert_zero(opened, sizeof(opened));
     // Authenticated but invalid payload schema must also fail closed.
     uint8_t aad[31] = {0, 1};
@@ -155,6 +159,27 @@ int main(void)
     payload[0] = 1;
     payload[8 + 21] = 255;
     assert(vault_payload_validate(payload, payload_length) == VAULT_INVALID);
+    // Two blank-card initializations need independent random IDs, DEKs and
+    // recovery keys even when the user chooses the same PIN.
+    uint8_t first_recovery[VAULT_KEY_BYTES], second_recovery[VAULT_KEY_BYTES];
+    uint8_t first_id[VAULT_ID_BYTES], second_dek[VAULT_KEY_BYTES];
+    assert(vault_random(rng, &counter, first_recovery, sizeof(first_recovery)) == VAULT_CRYPTO_OK);
+    assert(vault_random(rng, &counter, second_recovery, sizeof(second_recovery)) == VAULT_CRYPTO_OK);
+    vault_access_t first_access = {.type = VAULT_RECOVERY, .secret = first_recovery};
+    vault_access_t second_access = {.type = VAULT_RECOVERY, .secret = second_recovery};
+    assert(vault_payload_encode("Personal", NULL, 0, payload, sizeof(payload), &payload_length) == VAULT_OK);
+    assert(vault_create(rng, &counter, &device, &first_access, payload, payload_length,
+        updated, sizeof(updated), &updated_length) == VAULT_OK);
+    assert(vault_open(updated, updated_length, &first_access, dek, opened, sizeof(opened), &info) == VAULT_OK);
+    memcpy(first_id, info.id, sizeof(first_id));
+    size_t other_length;
+    assert(vault_create(rng, &counter, &device, &second_access, payload, payload_length,
+        damaged, sizeof(damaged), &other_length) == VAULT_OK);
+    assert(vault_open(damaged, other_length, &second_access, second_dek, opened, sizeof(opened), &info) == VAULT_OK);
+    assert(memcmp(first_id, info.id, sizeof(first_id)) && memcmp(dek, second_dek, sizeof(dek)));
+    assert(vault_open(damaged, other_length, &first_access, dek, opened, sizeof(opened), &info) == VAULT_AUTH_FAILED);
+    assert(vault_open(damaged, other_length, &device, dek, opened, sizeof(opened), &info) == VAULT_OK);
+
     // Exercise maximum account count and duplicate stable account IDs.
     vault_account_t *many = calloc(VAULT_MAX_ACCOUNTS, sizeof(*many));
     uint8_t *large = malloc(VAULT_MAX_FILE);

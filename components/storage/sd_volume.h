@@ -13,6 +13,9 @@ typedef struct {
 typedef struct {
     storage_sd_snapshot_t snapshot;
     uint64_t checked_at_ms;
+    uint64_t retry_delay_ms;
+    bool device_registered;
+    bool classification_ok;
 } sd_volume_result_t;
 
 // Both handlers run on the common storage lane.

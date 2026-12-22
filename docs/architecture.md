@@ -4,14 +4,14 @@ The device still boots into the hardware diagnostics. The application controller
 runs on the main task alongside LVGL and owns a card, session and view epoch.
 The session reducer is independent of ESP-IDF and LVGL. It takes typed events
 and monotonic time, validates transition preconditions, and returns effects to
-the controller. Card classification, vault authentication, camera scanning and
-the production screens will supply events as those features are implemented.
+the controller. Card classification, collection setup and vault authentication now supply worker events. Camera scanning and the remaining production screens are future work.
 
 | Boundary | Owns |
 | --- | --- |
 | Session reducer | Application state, setup context, access gates, retry and inactivity deadlines, and epochs |
 | Main-task controller | Monotonic clock, lifecycle effects, worker invalidation and delivery to application code |
 | Worker coordinator | Bounded storage, camera and KDF lanes. Storage reads and writes share a lane |
+| Collection coordinator | PIN setup and unlock, one-time recovery data, worker-owned encrypted file transfer, session DEK lifecycle |
 | Vault codec | Bounded binary snapshots, authenticated key slots, manifest and encrypted account payload |
 | Device adapters | Actual SD mount, RTC, camera and driver operations |
 | LVGL UI | Rendering and user interaction on the main task |
@@ -47,8 +47,7 @@ separate application state. An RTC correction cannot grant authentication or
 change a retry or inactivity deadline. Code display requires an authenticated
 session, a current card and trusted time.
 
-The reducer stores state and counters only. Authentication and storage adapters
-own any sensitive buffers they introduce. Register a main-task cleanup handler
+The reducer stores state and counters only. The collection coordinator and storage adapters own their sensitive buffers. A bounded worker transfer slot moves encrypted snapshots between storage and KDF workers, keyed by card and session epochs. The main task retains the authenticated DEK and account count. Register a main-task cleanup handler
 for the controller's clear-input and clear-session effects. Workers separately
 clear their bounded request and result copies after use or cancellation.
 Callers must clear buffers they retain after polling a result. The diagnostic

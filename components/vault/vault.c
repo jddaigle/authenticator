@@ -135,6 +135,17 @@ static unsigned find_slot(const uint8_t *file, unsigned slots, const vault_acces
     return slots;
 }
 
+vault_result_t vault_device_slot(const uint8_t *file, size_t length,
+    const uint8_t device_id[VAULT_ID_BYTES], vault_info_t *info)
+{
+    if (!device_id) return VAULT_INVALID;
+    vault_result_t result = vault_inspect(file, length, info);
+    if (result != VAULT_OK) return result;
+    vault_access_t lookup = {.type = VAULT_DEVICE};
+    memcpy(lookup.device_id, device_id, VAULT_ID_BYTES);
+    return find_slot(file, info->slots, &lookup) < info->slots ? VAULT_OK : VAULT_NO_SLOT;
+}
+
 static vault_result_t wrap_slot(vault_random_fn rng, void *context, uint8_t *file,
     unsigned index, const vault_access_t *access, const uint8_t *dek)
 {
@@ -249,7 +260,10 @@ vault_result_t vault_open(const uint8_t *file, size_t length, const vault_access
             VAULT_KEY_BYTES, slot + S_NONCE, slot + S_TAG, dek));
     }
     vault_crypto_clear(key, sizeof(key));
-    if (result == VAULT_OK) result = verify_payload(file, length, dek, payload, &parsed);
+    if (result == VAULT_OK) {
+        result = verify_payload(file, length, dek, payload, &parsed);
+        if (result == VAULT_AUTH_FAILED) result = VAULT_INTEGRITY_FAILED;
+    }
     if (result == VAULT_OK) *info = parsed;
     else {
         vault_crypto_clear(dek, VAULT_KEY_BYTES);

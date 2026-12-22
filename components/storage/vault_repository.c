@@ -6,7 +6,8 @@ static vault_repo_result_t map_result(vault_result_t result)
 {
     switch (result) {
     case VAULT_OK: return VAULT_REPO_OK;
-    case VAULT_AUTH_FAILED: return VAULT_REPO_AUTH;
+    case VAULT_AUTH_FAILED:
+    case VAULT_INTEGRITY_FAILED: return VAULT_REPO_AUTH;
     case VAULT_CAPACITY: return VAULT_REPO_CAPACITY;
     case VAULT_CRYPTO_ERROR: return VAULT_REPO_IO;
     default: return VAULT_REPO_INVALID;

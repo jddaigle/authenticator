@@ -25,7 +25,7 @@ provisional. The actual production policy and persistent throttling need
 review in the vault/login work. Fixed-size fields prevent ambiguous
 concatenation. The caller generates independent IDs, salts and keys through
 the RNG provider. The device ID is a public lookup value and its generation
-belongs to the device metadata implementation.
+is implemented by the device identity adapter (see [collection setup](collection-setup.md)).
 
 ## Encryption and entropy
 

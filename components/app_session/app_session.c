@@ -167,6 +167,8 @@ static bool is_worker_event(app_event_kind_t kind)
     case APP_EVENT_COLLECTION_PREPARE_FAILED:
     case APP_EVENT_UNLOCK_VERIFIED:
     case APP_EVENT_UNLOCK_WRONG_PIN:
+    case APP_EVENT_UNLOCK_UNREGISTERED:
+    case APP_EVENT_UNLOCK_CORRUPT:
     case APP_EVENT_RECOVERY_QR_ACCEPTED:
     case APP_EVENT_RECOVERY_VERIFIED:
     case APP_EVENT_RECOVERY_REJECTED:
@@ -290,6 +292,13 @@ static app_effects_t worker_result(app_session_t *session, app_event_t event, ui
     case APP_EVENT_UNLOCK_WRONG_PIN:
         if (session->state == APP_STATE_UNLOCKING) {
             return pin_rejected(session, event, now_ms);
+        }
+        break;
+    case APP_EVENT_UNLOCK_UNREGISTERED:
+    case APP_EVENT_UNLOCK_CORRUPT:
+        if (session->state == APP_STATE_UNLOCKING) {
+            session->media = event.kind == APP_EVENT_UNLOCK_UNREGISTERED ? APP_MEDIA_UNREGISTERED : APP_MEDIA_CORRUPT;
+            return clear_session(session) | enter(session, locked_state(session, now_ms));
         }
         break;
     case APP_EVENT_RECOVERY_QR_ACCEPTED:

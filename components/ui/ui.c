@@ -16,6 +16,7 @@
 #include "totp_diagnostic.h"
 #include "crypto_tests.h"
 #include "ui.h"
+#include "collection_ui.h"
 
 static const char *TAG = "hw_diag";
 static lv_obj_t *dashboard;
@@ -486,6 +487,12 @@ static void setup_page(lv_obj_t *page)
     lv_obj_set_style_pad_row(page, 12, 0);
 }
 
+static void open_collection(lv_event_t *event)
+{
+    (void)event;
+    collection_ui_show();
+}
+
 void ui_show_diagnostics(void)
 {
     // Capture the RTC before any screen interaction can modify it.
@@ -505,6 +512,7 @@ void ui_show_diagnostics(void)
     setup_page(totp_tab);
 
     add_label(sys_tab, "Waveshare Type B  /  Diagnostics");
+    add_button(sys_tab, "Authenticator", open_collection, NULL);
     const char *firmware_version = esp_app_get_description()->version;
     ESP_LOGI(TAG, "Firmware %s, built %s", firmware_version, FIRMWARE_BUILD_TIMESTAMP);
     lv_label_set_text_fmt(add_label(sys_tab, ""),
@@ -555,3 +563,7 @@ void ui_show_diagnostics(void)
     lv_timer_create(refresh_fast, 100, NULL);
     lv_timer_create(refresh_slow, 1000, tabs);
 }
+
+void ui_show_collection(void) { collection_ui_init(dashboard); }
+void ui_update_collection(void) { collection_ui_update(); }
+void ui_clear_collection(app_effects_t effects) { collection_ui_clear(effects); }

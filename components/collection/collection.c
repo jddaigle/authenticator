@@ -1,0 +1,456 @@
+#include "collection.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "pin_retry.h"
+#include "storage.h"
+#include "storage_vault.h"
+
+enum { PREPARED_CAPACITY = 1024, SETUP_PAYLOAD_CAPACITY = 128 };
+typedef enum { TRANSFER_NONE, TRANSFER_LOGIN, TRANSFER_PREPARED } transfer_kind_t;
+typedef struct {
+    uint8_t *data;
+    size_t length;
+    transfer_kind_t kind;
+    uint64_t card_epoch;
+    uint64_t session_epoch;
+} transfer_t;
+
+typedef struct {
+    uint64_t attachment;
+    uint8_t pin[VAULT_PIN_BYTES];
+    char name[TOTP_FIELD_MAX + 1];
+} prepare_request_t;
+
+typedef struct {
+    uint64_t attachment;
+    uint8_t pin[VAULT_PIN_BYTES];
+    collection_result_t status;
+} login_request_t;
+
+typedef struct {
+    uint64_t attachment;
+    uint8_t dek[VAULT_KEY_BYTES];
+} save_request_t;
+
+typedef struct {
+    collection_result_t status;
+    unsigned count;
+    uint64_t delay;
+    uint8_t dek[VAULT_KEY_BYTES];
+    uint8_t recovery[VAULT_KEY_BYTES];
+    uint8_t id[VAULT_ID_BYTES];
+} reply_t;
+
+_Static_assert(sizeof(prepare_request_t) <= APP_WORK_BYTES, "Setup request exceeds mailbox");
+_Static_assert(sizeof(reply_t) <= APP_WORK_BYTES, "Collection reply exceeds mailbox");
+
+static vault_esp_identity_t identity;
+static SemaphoreHandle_t transfer_mutex;
+static transfer_t transfer;
+static bool retry_ready;
+static bool read_pending;
+static uint8_t session_dek[VAULT_KEY_BYTES];
+static uint8_t recovery_key[VAULT_KEY_BYTES];
+static uint8_t recovery_id[VAULT_ID_BYTES];
+static unsigned accounts;
+static collection_result_t last_result;
+static uint64_t observed_card_epoch;
+
+static void release_data(uint8_t *data, size_t length)
+{
+    if (data) {
+        vault_crypto_clear(data, length);
+        free(data);
+    }
+}
+
+static void clear_transfer(void)
+{
+    if (!transfer_mutex) return;
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    transfer_t old = transfer;
+    transfer = (transfer_t){0};
+    xSemaphoreGive(transfer_mutex);
+    release_data(old.data, old.length);
+}
+
+static bool put_transfer(const app_work_job_t *job, transfer_kind_t kind, uint8_t *data, size_t length)
+{
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    bool ok = !transfer.data && app_workers_job_is_current(job);
+    if (ok) transfer = (transfer_t){data, length, kind, job->card_epoch, job->session_epoch};
+    xSemaphoreGive(transfer_mutex);
+    return ok;
+}
+
+static transfer_t take_transfer(const app_work_job_t *job, transfer_kind_t kind)
+{
+    transfer_t owned = {0};
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    if (transfer.kind == kind && transfer.card_epoch == job->card_epoch &&
+        transfer.session_epoch == job->session_epoch && app_workers_job_is_current(job)) {
+        owned = transfer;
+        transfer = (transfer_t){0};
+    }
+    xSemaphoreGive(transfer_mutex);
+    return owned;
+}
+
+bool collection_init(void)
+{
+    transfer_mutex = xSemaphoreCreateMutex();
+    retry_ready = pin_retry_init();
+    vault_esp_identity(&identity);
+    return transfer_mutex != NULL;
+}
+
+void collection_cleanup(app_effects_t effects, void *context)
+{
+    (void)context;
+    if (effects & APP_EFFECT_CLEAR_SESSION) {
+        read_pending = false;
+        clear_transfer();
+        vault_crypto_clear(session_dek, sizeof(session_dek));
+        vault_crypto_clear(recovery_key, sizeof(recovery_key));
+        vault_crypto_clear(recovery_id, sizeof(recovery_id));
+        accounts = 0;
+    }
+}
+
+bool collection_root_available(void) { return identity.available; }
+bool collection_retry_available(void) { return retry_ready; }
+bool collection_test_mode(void) { return identity.test_mode; }
+bool collection_read_pending(void) { return read_pending; }
+collection_result_t collection_last_result(void) { return last_result; }
+unsigned collection_account_count(void) { return accounts; }
+
+static collection_result_t storage_result(vault_repo_result_t result)
+{
+    switch (result) {
+    case VAULT_REPO_OK: return COLLECTION_RESULT_OK;
+    case VAULT_REPO_FULL: return COLLECTION_RESULT_FULL;
+    case VAULT_REPO_READ_ONLY: return COLLECTION_RESULT_READ_ONLY;
+    case VAULT_REPO_INVALID: return COLLECTION_RESULT_CORRUPT;
+    default: return COLLECTION_RESULT_STORAGE;
+    }
+}
+
+static void send_reply(app_work_result_t *out, reply_t *reply)
+{
+    memcpy(out->bytes, reply, sizeof(*reply));
+    out->size = sizeof(*reply);
+    vault_crypto_clear(reply, sizeof(*reply));
+}
+
+static vault_access_t device_access(const uint8_t *pin, vault_esp_identity_t *root)
+{
+    vault_access_t access = {.type = VAULT_DEVICE, .secret = pin,
+        .iterations = VAULT_PIN_ITERATIONS_TEST, .root = vault_esp_identity_hmac, .root_context = root};
+    memcpy(access.device_id, root->id, sizeof(access.device_id));
+    return access;
+}
+
+static void prepare_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
+    if (job->size != sizeof(prepare_request_t)) {
+        send_reply(out, &reply);
+        return;
+    }
+    prepare_request_t request;
+    memcpy(&request, job->bytes, sizeof(request));
+    uint8_t *candidate = malloc(PREPARED_CAPACITY);
+    uint8_t payload[SETUP_PAYLOAD_CAPACITY], scratch[SETUP_PAYLOAD_CAPACITY];
+    size_t payload_length, length = 0;
+    vault_info_t info;
+    vault_esp_identity_t root = identity;
+    vault_access_t device = device_access(request.pin, &root);
+    vault_access_t recovery = {.type = VAULT_RECOVERY, .secret = reply.recovery};
+    if (!root.available) reply.status = COLLECTION_RESULT_ROOT;
+    else if (candidate && app_workers_job_is_current(job) &&
+        vault_payload_encode(request.name, NULL, 0, payload, sizeof(payload), &payload_length) == VAULT_OK &&
+        vault_random(vault_esp_random, NULL, reply.recovery, sizeof(reply.recovery)) == VAULT_CRYPTO_OK &&
+        vault_create(vault_esp_random, NULL, &device, &recovery, payload, payload_length,
+                     candidate, PREPARED_CAPACITY, &length) == VAULT_OK &&
+        vault_open(candidate, length, &recovery, reply.dek, scratch, sizeof(scratch), &info) == VAULT_OK &&
+        put_transfer(job, TRANSFER_PREPARED, candidate, length)) {
+        memcpy(reply.id, info.id, sizeof(reply.id));
+        candidate = NULL;
+        reply.status = COLLECTION_RESULT_OK;
+    }
+    release_data(candidate, PREPARED_CAPACITY);
+    vault_crypto_clear(payload, sizeof(payload));
+    vault_crypto_clear(scratch, sizeof(scratch));
+    vault_crypto_clear(&request, sizeof(request));
+    if (reply.status != COLLECTION_RESULT_OK) {
+        vault_crypto_clear(reply.dek, sizeof(reply.dek));
+        vault_crypto_clear(reply.recovery, sizeof(reply.recovery));
+    }
+    send_reply(out, &reply);
+}
+
+static void read_login_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    if (job->size != sizeof(login_request_t)) return;
+    login_request_t request;
+    memcpy(&request, job->bytes, sizeof(request));
+    request.status = COLLECTION_RESULT_STORAGE;
+    storage_vault_binding_t binding;
+    vault_repository_t repo;
+    vault_repo_result_t result = storage_vault_begin(&binding, job, request.attachment, &repo);
+    if (result == VAULT_REPO_OK) {
+        uint8_t *file = heap_caps_malloc(VAULT_MAX_FILE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (file) {
+            size_t length = 0;
+            result = repo.read(repo.context, VAULT_FILE_CURRENT, file, VAULT_MAX_FILE, &length);
+            request.status = storage_result(result);
+            if (result == VAULT_REPO_OK) {
+                if (put_transfer(job, TRANSFER_LOGIN, file, length)) file = NULL;
+                else request.status = COLLECTION_RESULT_STORAGE;
+            }
+            release_data(file, result == VAULT_REPO_OK ? length : 0);
+        }
+        storage_vault_end(&binding);
+    } else request.status = storage_result(result);
+    memcpy(out->bytes, &request, sizeof(request));
+    out->size = sizeof(request);
+    vault_crypto_clear(&request, sizeof(request));
+}
+
+static void unlock_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
+    if (job->size != sizeof(login_request_t)) {
+        send_reply(out, &reply);
+        return;
+    }
+    login_request_t request;
+    memcpy(&request, job->bytes, sizeof(request));
+    transfer_t file = take_transfer(job, TRANSFER_LOGIN);
+    uint8_t *plain = NULL;
+    size_t plain_length = 0;
+    if (request.status != COLLECTION_RESULT_OK) {
+        reply.status = request.status;
+        goto done;
+    }
+    if (!file.data) goto done;
+    vault_esp_identity_t root = identity;
+    if (!root.available) {
+        reply.status = COLLECTION_RESULT_ROOT;
+        goto done;
+    }
+    vault_info_t info;
+    vault_result_t checked = vault_device_slot(file.data, file.length, root.id, &info);
+    if (checked != VAULT_OK) {
+        reply.status = checked == VAULT_NO_SLOT ? COLLECTION_RESULT_NO_DEVICE : COLLECTION_RESULT_CORRUPT;
+        goto done;
+    }
+    plain_length = info.payload_length;
+    plain = heap_caps_malloc(plain_length, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!plain) plain = heap_caps_malloc(plain_length, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!plain || !app_workers_job_is_current(job) || !pin_retry_start_attempt(info.id, &reply.delay)) goto done;
+    if (reply.delay) {
+        reply.status = COLLECTION_RESULT_RETRY;
+        goto done;
+    }
+    vault_access_t access = device_access(request.pin, &root);
+    checked = vault_open(file.data, file.length, &access, reply.dek, plain, plain_length, &info);
+    if (!app_workers_job_is_current(job)) goto done;
+    if (checked == VAULT_OK) {
+        size_t count;
+        if (vault_payload_summary(plain, info.payload_length, &count) == VAULT_OK && pin_retry_success(info.id)) {
+            reply.count = (unsigned)count;
+            reply.status = COLLECTION_RESULT_OK;
+        }
+    } else if (checked == VAULT_AUTH_FAILED) {
+        // vault_open clears info on failure, so recover the public lookup ID.
+        if (vault_inspect(file.data, file.length, &info) == VAULT_OK && pin_retry_wait(info.id, &reply.delay))
+            reply.status = COLLECTION_RESULT_WRONG_PIN;
+    } else if (checked == VAULT_INVALID || checked == VAULT_UNSUPPORTED || checked == VAULT_INTEGRITY_FAILED)
+        reply.status = COLLECTION_RESULT_CORRUPT;
+    else if (checked == VAULT_NO_SLOT)
+        reply.status = COLLECTION_RESULT_NO_DEVICE;
+    else if (checked == VAULT_CRYPTO_ERROR)
+        reply.status = COLLECTION_RESULT_ROOT;
+done:
+    if (reply.status != COLLECTION_RESULT_OK) vault_crypto_clear(reply.dek, sizeof(reply.dek));
+    release_data(plain, plain_length);
+    release_data(file.data, file.length);
+    vault_crypto_clear(&request, sizeof(request));
+    send_reply(out, &reply);
+}
+
+static void save_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
+    if (job->size != sizeof(save_request_t)) {
+        send_reply(out, &reply);
+        return;
+    }
+    save_request_t request;
+    memcpy(&request, job->bytes, sizeof(request));
+    transfer_t candidate = take_transfer(job, TRANSFER_PREPARED);
+    uint8_t *scratch = malloc(PREPARED_CAPACITY);
+    uint8_t plain[SETUP_PAYLOAD_CAPACITY];
+    if (candidate.data && scratch) {
+        storage_vault_binding_t binding;
+        vault_repository_t repo;
+        vault_repo_result_t result = storage_vault_begin(&binding, job, request.attachment, &repo);
+        if (result == VAULT_REPO_OK) {
+            vault_repo_workspace_t workspace = {scratch, PREPARED_CAPACITY, plain, sizeof(plain)};
+            result = vault_repo_save(&repo, &workspace, request.dek, candidate.data, candidate.length, NULL);
+            storage_vault_end(&binding);
+        }
+        reply.status = storage_result(result);
+    }
+    release_data(scratch, PREPARED_CAPACITY);
+    release_data(candidate.data, candidate.length);
+    vault_crypto_clear(plain, sizeof(plain));
+    vault_crypto_clear(&request, sizeof(request));
+    send_reply(out, &reply);
+}
+
+static void dispatch_work(app_event_kind_t event, app_effects_t effect,
+                          app_work_handler_t handler, const void *input, size_t size)
+{
+    app_controller_work_t work = {.effect = effect, .handler = handler, .input = input, .input_size = size};
+    app_controller_dispatch((app_event_t){.kind = event}, &work);
+}
+
+bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name)
+{
+    if (!collection_root_available() || !collection_retry_available()) {
+        last_result = collection_root_available() ? COLLECTION_RESULT_STORAGE : COLLECTION_RESULT_ROOT;
+        return false;
+    }
+    if (app_controller_session()->state != APP_STATE_CONFIRM_PIN || !pin || !name) return false;
+    if (app_workers_pending(APP_WORK_KDF) || app_workers_pending(APP_WORK_KDF_DIAGNOSTIC)) {
+        last_result = COLLECTION_RESULT_BUSY;
+        return false;
+    }
+    storage_sd_snapshot_t card = storage_sd_snapshot();
+    if (card.state != STORAGE_SD_READY || card.error != ESP_OK ||
+        card.collection != STORAGE_COLLECTION_EMPTY || !card.attachment || card.read_only) {
+        last_result = card.read_only ? COLLECTION_RESULT_READ_ONLY : COLLECTION_RESULT_STORAGE;
+        return false;
+    }
+    size_t length = strnlen(name, TOTP_FIELD_MAX + 1);
+    if (totp_validate_field((totp_text_t){name, length}, true) != TOTP_OK) return false;
+    prepare_request_t request = {.attachment = card.attachment};
+    memcpy(request.pin, pin, sizeof(request.pin));
+    memcpy(request.name, name, length);
+    last_result = COLLECTION_RESULT_NONE;
+    dispatch_work(APP_EVENT_PIN_CONFIRMED, APP_EFFECT_PREPARE_COLLECTION, prepare_worker, &request, sizeof(request));
+    vault_crypto_clear(&request, sizeof(request));
+    return app_controller_session()->state == APP_STATE_PREPARING_COLLECTION;
+}
+
+bool collection_login(const uint8_t pin[VAULT_PIN_BYTES])
+{
+    app_state_t state = app_controller_session()->state;
+    if (!pin || read_pending || (state != APP_STATE_LOCKED && state != APP_STATE_WRONG_PIN)) return false;
+    if (!collection_root_available() || !collection_retry_available()) {
+        last_result = collection_root_available() ? COLLECTION_RESULT_STORAGE : COLLECTION_RESULT_ROOT;
+        return false;
+    }
+    storage_sd_snapshot_t card = storage_sd_snapshot();
+    if (card.state != STORAGE_SD_READY || card.error != ESP_OK || !card.attachment) {
+        last_result = COLLECTION_RESULT_STORAGE;
+        return false;
+    }
+    login_request_t request = {.attachment = card.attachment};
+    memcpy(request.pin, pin, sizeof(request.pin));
+    read_pending = app_workers_submit(APP_WORK_STORAGE_READ, read_login_worker, &request, sizeof(request));
+    vault_crypto_clear(&request, sizeof(request));
+    last_result = read_pending ? COLLECTION_RESULT_NONE : COLLECTION_RESULT_BUSY;
+    return read_pending;
+}
+
+bool collection_acknowledge(void)
+{
+    if (app_controller_session()->state != APP_STATE_SHOW_RECOVERY_ONCE) return false;
+    if (storage_sd_snapshot().busy) {
+        last_result = COLLECTION_RESULT_BUSY;
+        return false;
+    }
+    save_request_t request = {.attachment = storage_sd_snapshot().attachment};
+    memcpy(request.dek, session_dek, sizeof(request.dek));
+    last_result = COLLECTION_RESULT_NONE;
+    dispatch_work(APP_EVENT_RECOVERY_ACKNOWLEDGED, APP_EFFECT_SAVE, save_worker, &request, sizeof(request));
+    vault_crypto_clear(&request, sizeof(request));
+    vault_crypto_clear(recovery_key, sizeof(recovery_key));
+    vault_crypto_clear(recovery_id, sizeof(recovery_id));
+    return app_controller_session()->state == APP_STATE_SAVING;
+}
+
+bool collection_recovery_text(char grouped[COLLECTION_GROUPED_CHARS + 1],
+                              char uri[COLLECTION_RECOVERY_URI_MAX])
+{
+    if (app_controller_session()->state != APP_STATE_SHOW_RECOVERY_ONCE) return false;
+    collection_encode_recovery(recovery_key, recovery_id, grouped, uri);
+    return true;
+}
+
+static void dispatch_reply(app_event_kind_t kind, app_work_result_t *work, uint64_t delay)
+{
+    app_controller_dispatch((app_event_t){.kind = kind, .retry_delay_ms = delay,
+        .epoch = {work->card_epoch, work->session_epoch, work->view_epoch}}, NULL);
+}
+
+void collection_update(void)
+{
+    uint64_t card_epoch = app_controller_session()->epoch.card;
+    if (observed_card_epoch != card_epoch) {
+        observed_card_epoch = card_epoch;
+        last_result = COLLECTION_RESULT_NONE;
+    }
+    app_work_result_t work;
+    if (read_pending && app_controller_poll(APP_WORK_STORAGE_READ, &work)) {
+        read_pending = false;
+        if (work.size == sizeof(login_request_t)) {
+            login_request_t request;
+            memcpy(&request, work.bytes, sizeof(request));
+            dispatch_work(APP_EVENT_SUBMIT_LOGIN_PIN, APP_EFFECT_VERIFY_UNLOCK_PIN, unlock_worker,
+                          &request, sizeof(request));
+            vault_crypto_clear(&request, sizeof(request));
+            if (app_controller_session()->state != APP_STATE_UNLOCKING) clear_transfer();
+        } else {
+            last_result = COLLECTION_RESULT_STORAGE;
+            clear_transfer();
+        }
+        app_workers_clear(&work, sizeof(work));
+    }
+    app_state_t state = app_controller_session()->state;
+    if (state != APP_STATE_PREPARING_COLLECTION && state != APP_STATE_UNLOCKING && state != APP_STATE_SAVING) return;
+    app_work_kind_t lane = state == APP_STATE_SAVING ? APP_WORK_STORAGE_WRITE : APP_WORK_KDF;
+    if (!app_controller_poll(lane, &work)) return;
+    reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
+    if (work.size == sizeof(reply)) memcpy(&reply, work.bytes, sizeof(reply));
+    last_result = reply.status;
+    app_event_kind_t event = APP_EVENT_STORAGE_FAILED;
+    if (state == APP_STATE_PREPARING_COLLECTION) {
+        event = reply.status == COLLECTION_RESULT_OK ? APP_EVENT_COLLECTION_PREPARED : APP_EVENT_COLLECTION_PREPARE_FAILED;
+        if (reply.status == COLLECTION_RESULT_OK) {
+            memcpy(session_dek, reply.dek, sizeof(session_dek));
+            memcpy(recovery_key, reply.recovery, sizeof(recovery_key));
+            memcpy(recovery_id, reply.id, sizeof(recovery_id));
+            accounts = 0;
+        }
+    } else if (state == APP_STATE_SAVING) {
+        event = reply.status == COLLECTION_RESULT_OK ? APP_EVENT_SAVE_VERIFIED : APP_EVENT_SAVE_FAILED;
+    } else if (reply.status == COLLECTION_RESULT_OK) {
+        memcpy(session_dek, reply.dek, sizeof(session_dek));
+        accounts = reply.count;
+        event = APP_EVENT_UNLOCK_VERIFIED;
+    } else if (reply.status == COLLECTION_RESULT_WRONG_PIN || reply.status == COLLECTION_RESULT_RETRY) {
+        event = APP_EVENT_UNLOCK_WRONG_PIN;
+    } else if (reply.status == COLLECTION_RESULT_NO_DEVICE) event = APP_EVENT_UNLOCK_UNREGISTERED;
+    else if (reply.status == COLLECTION_RESULT_CORRUPT) event = APP_EVENT_UNLOCK_CORRUPT;
+    dispatch_reply(event, &work, reply.delay);
+    app_workers_clear(&reply, sizeof(reply));
+    app_workers_clear(&work, sizeof(work));
+}

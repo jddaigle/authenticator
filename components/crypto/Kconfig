@@ -1,0 +1,16 @@
+menu "Authenticator development"
+    config AUTHENTICATOR_HMAC_KEY_INDEX
+        int "Protected HMAC_UP key index"
+        range 0 5
+        default 0
+        help
+            Select the provisioned protected HMAC key. This setting never
+            programs eFuses. Keep it stable for existing device slots.
+
+    config AUTHENTICATOR_TEST_ROOT
+        bool "Use public mock root for disposable test cards"
+        default n
+        help
+            Explicit development mode. Uses public synthetic HMAC material
+            and a distinct device ID. Never use with real TOTP secrets.
+endmenu

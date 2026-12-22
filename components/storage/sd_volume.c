@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "sd_vault.h"
 #include "sd_vault_test.h"
+#include "vault_crypto_esp.h"
+#include "pin_retry.h"
 #include <string.h>
 #include "board.h"
 #include "diskio_impl.h"
@@ -539,6 +541,37 @@ void sd_volume_classify(const app_work_job_t *job, app_work_result_t *out)
     if (attachment == 0 || attachment != volume.snapshot.attachment) {
         return;
     }
-    sd_volume_result_t result = {0};
+    // Reinspect at explicit mount/retry. Only structural data and the public
+    // device lookup are used before the user supplies a PIN.
+    inspect_filesystem(job);
+    sd_volume_result_t result = {.classification_ok = true};
+    if (volume.snapshot.state == STORAGE_SD_READY && volume.snapshot.error == ESP_OK &&
+        volume.snapshot.artifacts[VAULT_FILE_CURRENT] == VAULT_ARTIFACT_UNVERIFIED &&
+        volume.snapshot.artifacts[VAULT_FILE_TEMP] == VAULT_ARTIFACT_ABSENT &&
+        !volume.snapshot.legacy_artifact) {
+        storage_vault_binding_t binding;
+        vault_repository_t repo;
+        vault_repo_result_t status = storage_vault_begin(&binding, job, attachment, &repo);
+        result.classification_ok = false;
+        if (status == VAULT_REPO_OK) {
+            uint8_t *file = heap_caps_malloc(VAULT_MAX_FILE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (file) {
+                size_t length;
+                vault_info_t info;
+                vault_esp_identity_t identity;
+                if (repo.read(repo.context, VAULT_FILE_CURRENT, file, VAULT_MAX_FILE, &length) == VAULT_REPO_OK &&
+                    vault_esp_identity(&identity)) {
+                    vault_result_t matched = vault_device_slot(file, length, identity.id, &info);
+                    if (matched == VAULT_OK || matched == VAULT_NO_SLOT) {
+                        result.device_registered = matched == VAULT_OK;
+                        result.classification_ok = !result.device_registered ||
+                            pin_retry_wait(info.id, &result.retry_delay_ms);
+                    }
+                }
+                free(file);
+            }
+            storage_vault_end(&binding);
+        }
+    }
     publish(&result, out);
 }

@@ -109,8 +109,7 @@ The repository uses caller-owned, disjoint buffers. A workspace capable
 of reading any allowed file requires at most 512 KiB of ciphertext storage
 and 87,652 bytes of plaintext scratch. Verification clears plaintext scratch
 before returning. The application owns credential and DEK lifecycle and
-must clear these on lock/removal/cancellation. Future collection setup and
-unlock handlers will call this worker API. They must dispatch
+must clear these on lock/removal/cancellation. Collection setup and unlock handlers use this worker API. They must dispatch
 `APP_EVENT_SAVE_VERIFIED` only after success and `APP_EVENT_SAVE_FAILED`
 on errors, using the original job epochs. The existing session reducer
 already enforces the saving, storage-error and explicit backup confirmation

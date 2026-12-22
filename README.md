@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, corruption and FAT32 transaction fault-injection tests. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -82,6 +82,14 @@ press and release RESET, then release BOOT. Check the port again.
 | Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
 
 The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the structure of the three known vault artifacts and performs no writes. It reports structurally valid files as needing unlock. During a transaction, successful worker-side card checks refresh the same health deadline.
+
+### Collection setup and login
+
+The firmware now opens the authenticator screen. Select **Diagnostics** to
+access the hardware tests below. The normal build requires the configured
+protected HMAC root. For a disposable test card on an unprovisioned device,
+use the explicit test-root variant documented in [collection setup](docs/collection-setup.md).
+No eFuses are programmed by this firmware.
 
 ### Crypto self-test
 
@@ -168,18 +176,15 @@ development layout with no OTA slots or secret partition.
 - `components/storage/` runs card checks, verifies and commits encrypted snapshots in a single storage worker, and stores the RTC diagnostic checkpoint in NVS. See [vault transactions](docs/vault-storage.md).
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
 - `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
+- `components/collection/` coordinates setup, unlock, recovery display and worker-owned buffers. See [collection setup](docs/collection-setup.md).
 - `components/vault/` implements the authenticated V1 snapshot codec, device and recovery slots, and encrypted account payload. See [vault format](docs/vault-format.md).
 
 The following features are **design work only** and require separate review.
 
 - Integrate the RFC-tested TOTP engine with authenticated vault accounts and
   the production screens.
-- Connect verified MicroSD transactions to the collection setup, unlock and
-  recovery screens.
-- Define PIN unlock, retry limits, automatic locking and a recovery key
-  flow with offline backup and replacement procedures.
-- Require explicit confirmation before initializing a new card. Distinguish
-  blank media, unreadable media and an existing vault.
+- Integrate recovery-key import and explicit backup confirmation with verified MicroSD transactions.
+- Implement recovery-key import and device access replacement procedures.
 - Design authenticated time synchronization and evaluate offline RTC drift
   and clock trust before showing codes.
 - Plan ESP32 secure boot and flash encryption for production only.

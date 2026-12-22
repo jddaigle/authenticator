@@ -24,6 +24,7 @@ typedef enum {
     VAULT_UNSUPPORTED,
     VAULT_NO_SLOT,
     VAULT_AUTH_FAILED,
+    VAULT_INTEGRITY_FAILED, // Slot opened, but authenticated snapshot failed.
     VAULT_CAPACITY,
     VAULT_CRYPTO_ERROR,
 } vault_result_t;
@@ -61,10 +62,15 @@ vault_result_t vault_payload_encode(const char *name, const vault_account_t *acc
     size_t count, uint8_t *out, size_t capacity, size_t *length);
 vault_result_t vault_payload_decode(const uint8_t *data, size_t length,
     char name[TOTP_FIELD_MAX + 1], vault_account_t *accounts, size_t capacity, size_t *count);
+vault_result_t vault_payload_summary(const uint8_t *data, size_t length, size_t *count);
 vault_result_t vault_payload_validate(const uint8_t *data, size_t length);
 
 // Inspection yields untrusted metadata for allocation and credential selection only.
 vault_result_t vault_inspect(const uint8_t *file, size_t length, vault_info_t *info);
+
+// Unauthenticated device-slot lookup for mount classification only.
+vault_result_t vault_device_slot(const uint8_t *file, size_t length,
+    const uint8_t device_id[VAULT_ID_BYTES], vault_info_t *info);
 
 // Create requires a device and recovery credential. Recovery key generation
 // and presentation are caller responsibilities. DEK is generated internally.

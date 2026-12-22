@@ -42,6 +42,7 @@ typedef struct {
 
 // Main task only. The storage worker owns all SDMMC and filesystem operations.
 void storage_sd_update(void);
+void storage_sd_retry_mount(void);
 storage_sd_snapshot_t storage_sd_snapshot(void);
 esp_err_t storage_sd_start(bool write_test);
 esp_err_t storage_vault_test_start(void);

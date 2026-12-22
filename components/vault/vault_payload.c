@@ -72,6 +72,13 @@ static vault_result_t parse(const uint8_t *data, size_t length, char *name,
     return VAULT_OK;
 }
 
+vault_result_t vault_payload_summary(const uint8_t *data, size_t length, size_t *count)
+{
+    if (!count) return VAULT_INVALID;
+    *count = 0;
+    return parse(data, length, NULL, NULL, 0, count);
+}
+
 vault_result_t vault_payload_validate(const uint8_t *data, size_t length)
 {
     return parse(data, length, NULL, NULL, 0, NULL);
