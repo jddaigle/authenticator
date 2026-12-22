@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define APP_SESSION_DEFAULT_IDLE_MS UINT64_C(30000)
+#define APP_SESSION_DEFAULT_IDLE_MS (UINT64_C(12) * 60 * 60 * 1000)
 
 typedef enum {
     APP_STATE_BOOT,

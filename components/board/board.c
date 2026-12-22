@@ -1,5 +1,6 @@
 #include <string.h>
 #include "board.h"
+#include "board_display.h"
 #include "board_internal.h"
 #include "board_status.h"
 #include "driver/gpio.h"
@@ -16,15 +17,16 @@
 #include "lvgl.h"
 #include "panel_init.h"
 
-enum { WIDTH = 320, HEIGHT = 480, ROWS = 48, BACKLIGHT = GPIO_NUM_6 };
-#define STRIP_BYTES (WIDTH * ROWS * sizeof(lv_color_t))
-_Static_assert(HEIGHT % ROWS == 0 && sizeof(lv_color_t) == 2, "Expected whole RGB565 strips");
+enum { BACKLIGHT = GPIO_NUM_6 };
+#define STRIP_BYTES (BOARD_PANEL_WIDTH * BOARD_PANEL_STRIP_ROWS * sizeof(uint16_t))
+_Static_assert(BOARD_PANEL_HEIGHT % BOARD_PANEL_STRIP_ROWS == 0 && sizeof(lv_color_t) == 2,
+               "Expected whole RGB565 strips");
 
 static i2c_master_dev_handle_t touch;
 static esp_io_expander_handle_t expander;
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t done;
-static lv_color_t *strip;
+static uint16_t *strip;
 static board_touch_t touch_status;
 
 sdmmc_slot_config_t board_sd_slot(void)
@@ -85,22 +87,25 @@ static void read_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)
     static const uint8_t request[] = {0xb5, 0xab, 0xa5, 0x5a, 0, 0, 0, 14, 0, 0, 0};
     uint8_t report[14];
     static lv_point_t last;
-    data->state = LV_INDEV_STATE_RELEASED;
-    touch_status.pressed = false;
-    data->point = last;
+    static board_touch_filter_t filter;
+    bool contact = false;
     if (i2c_master_transmit_receive(touch, request, sizeof(request), report,
-                                    sizeof(report), 50) != ESP_OK ||
-        report[0] == 0xff || report[1] < 1 || report[1] > 2) {
-        return;
+                                    sizeof(report), 50) == ESP_OK &&
+        report[0] != 0xff && report[1] >= 1 && report[1] <= 2) {
+        int raw_x = ((report[2] & 15) << 8) | report[3];
+        int raw_y = ((report[4] & 15) << 8) | report[5];
+        int x, y;
+        if (board_landscape_touch(raw_x, raw_y, &x, &y)) {
+            last = (lv_point_t){x, y};
+            touch_status.x = x;
+            touch_status.y = y;
+            touch_status.sampled = true;
+            contact = true;
+        }
     }
-    int x = ((report[2] & 15) << 8) | report[3];
-    int y = ((report[4] & 15) << 8) | report[5];
-    if (x < WIDTH && y < HEIGHT) {
-        last = (lv_point_t){x, y};
-        touch_status = (board_touch_t){.x = x, .y = y, .sampled = true, .pressed = true};
-        data->point = last;
-        data->state = LV_INDEV_STATE_PRESSED;
-    }
+    touch_status.pressed = board_touch_filter_update(&filter, contact);
+    data->point = last;
+    data->state = touch_status.pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
 }
 
 static bool transfer_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *event,
@@ -114,9 +119,10 @@ static bool transfer_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_d
 static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels)
 {
     // AXS15231B starts RAMWR at row zero and continues with RAMWRC.
-    for (int y = 0; y < HEIGHT; y += ROWS) {
-        memcpy(strip, pixels + y * WIDTH, STRIP_BYTES);
-        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, WIDTH, y + ROWS, strip));
+    for (unsigned y = 0; y < BOARD_PANEL_HEIGHT; y += BOARD_PANEL_STRIP_ROWS) {
+        board_landscape_strip((const uint16_t *)pixels, strip, y);
+        ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, BOARD_PANEL_WIDTH,
+                                                 y + BOARD_PANEL_STRIP_ROWS, strip));
         if (xSemaphoreTake(done, pdMS_TO_TICKS(500)) != pdTRUE) {
             ESP_ERROR_CHECK(ESP_ERR_TIMEOUT);
         }
@@ -189,17 +195,17 @@ void board_init(void)
     init_i2c();
     done = xSemaphoreCreateBinary();
     strip = heap_caps_malloc(STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    lv_color_t *frame = heap_caps_malloc(WIDTH * HEIGHT * sizeof(*frame), MALLOC_CAP_SPIRAM);
+    lv_color_t *frame = heap_caps_malloc(BOARD_DISPLAY_WIDTH * BOARD_DISPLAY_HEIGHT * sizeof(*frame), MALLOC_CAP_SPIRAM);
     ESP_ERROR_CHECK(done && strip && frame ? ESP_OK : ESP_ERR_NO_MEM);
     init_panel();
 
     lv_init();
     static lv_disp_draw_buf_t buffer;
     static lv_disp_drv_t display;
-    lv_disp_draw_buf_init(&buffer, frame, NULL, WIDTH * HEIGHT);
+    lv_disp_draw_buf_init(&buffer, frame, NULL, BOARD_DISPLAY_WIDTH * BOARD_DISPLAY_HEIGHT);
     lv_disp_drv_init(&display);
-    display.hor_res = WIDTH;
-    display.ver_res = HEIGHT;
+    display.hor_res = BOARD_DISPLAY_WIDTH;
+    display.ver_res = BOARD_DISPLAY_HEIGHT;
     display.full_refresh = 1;
     display.draw_buf = &buffer;
     display.flush_cb = flush;

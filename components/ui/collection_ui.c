@@ -1,5 +1,6 @@
 #include "collection_ui.h"
 #include "account_ui.h"
+#include "landscape_layout.h"
 #include "board_status.h"
 #include "collection.h"
 #include "storage.h"
@@ -38,18 +39,7 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text)
     return object;
 }
 
-static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *data)
-{
-    lv_obj_t *object = lv_btn_create(parent);
-    lv_obj_set_size(object, LV_PCT(100), 44);
-    lv_obj_set_style_bg_color(object, lv_color_hex(0x252B32), 0);
-    lv_obj_set_style_radius(object, 7, 0);
-    lv_obj_t *caption = lv_label_create(object);
-    lv_label_set_text(caption, text);
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(object, cb, LV_EVENT_CLICKED, data);
-    return object;
-}
+
 
 static void enabled(lv_obj_t *object, bool value)
 {
@@ -184,30 +174,37 @@ static void submit_pin(lv_event_t *event)
     }
 }
 
-static void keypad(const char *action)
+static void pin_key(lv_obj_t *keys, const char *text, unsigned digit, lv_coord_t width)
 {
-    mask = label(screen, "");
+    lv_obj_t *key = ui_button(keys, text, digit_clicked, (void *)(uintptr_t)digit);
+    lv_obj_set_size(key, width, 52);
+#if LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(lv_obj_get_child(key, 0), &lv_font_montserrat_20, 0);
+#endif
+}
+
+static void keypad(const char *action, bool can_cancel)
+{
+    lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 8);
+    lv_obj_t *controls = ui_flow(body, LV_FLEX_FLOW_COLUMN, 148, LV_SIZE_CONTENT, 6);
+    mask = label(controls, "");
     lv_obj_set_style_text_align(mask, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_t *keys = lv_obj_create(screen);
-    lv_obj_set_size(keys, LV_PCT(100), 204);
-    lv_obj_set_style_pad_all(keys, 0, 0);
-    lv_obj_set_style_pad_row(keys, 4, 0);
-    lv_obj_set_style_pad_column(keys, 4, 0);
-    lv_obj_set_style_bg_opa(keys, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(keys, 0, 0);
-    lv_obj_clear_flag(keys, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_flex_flow(keys, LV_FLEX_FLOW_ROW_WRAP);
+#if LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(mask, &lv_font_montserrat_20, 0);
+#endif
+    submit = ui_button(controls, action, submit_pin, NULL);
+    ui_primary(submit);
+    if (can_cancel) ui_button(controls, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    ui_button(controls, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
+    status = label(controls, result_text());
+
+    lv_obj_t *keys = ui_flow(body, LV_FLEX_FLOW_ROW_WRAP, 300, 226, 6);
     for (unsigned i = 1; i <= 9; i++) {
         char digit[2] = {(char)('0' + i), 0};
-        lv_obj_t *key = button(keys, digit, digit_clicked, (void *)(uintptr_t)i);
-        lv_obj_set_size(key, LV_PCT(31), 46);
+        pin_key(keys, digit, i, 96);
     }
-    lv_obj_t *zero = button(keys, "0", digit_clicked, NULL);
-    lv_obj_set_size(zero, LV_PCT(31), 46);
-    lv_obj_t *erase = button(keys, "Delete", digit_clicked, (void *)(uintptr_t)10);
-    lv_obj_set_size(erase, LV_PCT(64), 46);
-    submit = button(screen, action, submit_pin, NULL);
-    status = label(screen, result_text());
+    pin_key(keys, "0", 0, 198);
+    pin_key(keys, LV_SYMBOL_BACKSPACE, 10, 96);
     pin_mask();
 }
 
@@ -242,15 +239,17 @@ static void new_collection(void)
 {
     if (editing_name) {
         label(screen, "Collection name");
-        name_input = lv_textarea_create(screen);
-        lv_obj_set_width(name_input, LV_PCT(100));
+        lv_obj_t *row = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 8);
+        name_input = lv_textarea_create(row);
+        lv_obj_set_width(name_input, LV_PCT(67));
         lv_textarea_set_one_line(name_input, true);
         lv_textarea_set_max_length(name_input, TOTP_FIELD_MAX);
         lv_textarea_set_text(name_input, setup_name);
+        lv_obj_t *save = ui_button(row, "Save name", name_done, NULL);
+        lv_obj_set_width(save, LV_PCT(30));
         lv_obj_t *keyboard = lv_keyboard_create(screen);
-        lv_obj_set_size(keyboard, LV_PCT(100), 180);
+        lv_obj_set_size(keyboard, LV_PCT(100), 158);
         lv_keyboard_set_textarea(keyboard, name_input);
-        button(screen, "Save name", name_done, NULL);
         status = label(screen, "");
         return;
     }
@@ -258,14 +257,15 @@ static void new_collection(void)
     label(screen, "Create an encrypted collection on this blank MicroSD card.");
     lv_obj_t *name = label(screen, "");
     lv_label_set_text_fmt(name, "Name: %s", setup_name);
-    button(screen, "Change name", name_clicked, NULL);
+    ui_button(screen, "Change name", name_clicked, NULL);
     storage_sd_snapshot_t card = storage_sd_snapshot();
-    lv_obj_t *create = button(screen, "Create collection", event_clicked, (void *)(uintptr_t)APP_EVENT_START_SETUP);
+    lv_obj_t *create = ui_button(screen, "Create collection", event_clicked, (void *)(uintptr_t)APP_EVENT_START_SETUP);
+    ui_primary(create);
     enabled(create, collection_root_available() && collection_retry_available() && !card.read_only && card.free_bytes > 0);
     label(screen, result_text());
 }
 
-static bool draw_recovery_qr(const char *uri)
+static bool draw_recovery_qr(lv_obj_t *parent, const char *uri)
 {
     uint8_t input[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_VERSION)] = {0};
     uint8_t code[qrcodegen_BUFFER_LEN_FOR_VERSION(QR_VERSION)] = {0};
@@ -297,7 +297,7 @@ static bool draw_recovery_qr(const char *uri)
         }
     }
     vault_crypto_clear(code, sizeof(code));
-    qr_canvas = lv_canvas_create(screen);
+    qr_canvas = lv_canvas_create(parent);
     lv_canvas_set_buffer(qr_canvas, qr_pixels, QR_PIXELS, QR_PIXELS, LV_IMG_CF_INDEXED_1BIT);
     lv_canvas_set_palette(qr_canvas, 0, lv_color_white());
     lv_canvas_set_palette(qr_canvas, 1, lv_color_black());
@@ -322,25 +322,51 @@ static void finish_clicked(lv_event_t *event)
 static void recovery_screen(void)
 {
     label(screen, "Save your recovery key");
-    label(screen, "Keep it offline. It will be shown once.");
+    lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 10);
+    lv_obj_t *right = ui_flow(body, LV_FLEX_FLOW_COLUMN, 234, LV_SIZE_CONTENT, 5);
+    // Place the QR first in the horizontal row while keeping the recovery
+    // text and explicit acknowledgement on the right.
     char uri[COLLECTION_RECOVERY_URI_MAX] = {0};
-    bool ok = collection_recovery_text(recovery_text, uri) && draw_recovery_qr(uri);
+    bool ok = collection_recovery_text(recovery_text, uri) && draw_recovery_qr(body, uri);
     vault_crypto_clear(uri, sizeof(uri));
     if (!ok) {
         clear_recovery();
-        label(screen, "Recovery QR could not be generated. Cancel setup.");
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        label(right, "Recovery QR could not be generated. Cancel setup.");
+        ui_button(right, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         return;
     }
-    lv_obj_t *key = label(screen, "");
+    lv_obj_move_to_index(qr_canvas, 0);
+    label(right, "Keep it offline. Shown once.");
+    lv_obj_t *key = label(right, "");
     lv_label_set_text_static(key, recovery_text);
-    acknowledge = lv_checkbox_create(screen);
+    acknowledge = lv_checkbox_create(right);
     lv_checkbox_set_text(acknowledge, "I saved the recovery key");
     lv_obj_add_event_cb(acknowledge, acknowledge_changed, LV_EVENT_VALUE_CHANGED, NULL);
-    submit = button(screen, "Finish setup", finish_clicked, NULL);
+    submit = ui_button(right, "Finish setup", finish_clicked, NULL);
+    ui_primary(submit);
     enabled(submit, false);
-    status = label(screen, "");
-    button(screen, "Cancel setup", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    status = label(right, "");
+    ui_button(right, "Cancel setup", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+}
+
+static void header(void)
+{
+    lv_obj_t *row = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 8);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *title = label(row, "Authenticator");
+    lv_obj_set_width(title, 146);
+#if LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+#endif
+    const char *notice = collection_test_mode() ? "TEST ROOT - disposable cards only" :
+        !collection_root_available() ? "Protected device key unavailable" : NULL;
+    if (notice) {
+        lv_obj_t *warning = label(row, notice);
+        lv_obj_set_width(warning, 296);
+        lv_obj_set_style_text_align(warning, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_color(warning, lv_color_hex(0xA4ABB5), 0);
+    }
+    if (!collection_retry_available()) label(screen, "Retry storage unavailable");
 }
 
 static void render(void)
@@ -352,10 +378,7 @@ static void render(void)
     lv_obj_clean(screen);
     mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
-    label(screen, "Authenticator");
-    if (collection_test_mode()) label(screen, "TEST ROOT - disposable cards only");
-    else if (!collection_root_available()) label(screen, "Protected device key unavailable");
-    if (!collection_retry_available()) label(screen, "Retry storage unavailable");
+    header();
     switch (state) {
     case APP_STATE_NO_CARD:
     case APP_STATE_BOOT:
@@ -369,22 +392,20 @@ static void render(void)
         break;
     case APP_STATE_CREATE_PIN:
         label(screen, "Create a six-digit PIN");
-        keypad("Next");
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        keypad("Next", true);
         break;
     case APP_STATE_CONFIRM_PIN:
         label(screen, "Confirm your PIN");
-        keypad("Confirm PIN");
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        keypad("Confirm PIN", true);
         break;
     case APP_STATE_PIN_MISMATCH:
         label(screen, "PINs do not match.");
-        button(screen, "Try again", event_clicked, (void *)(uintptr_t)APP_EVENT_RETRY_PIN);
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        ui_button(screen, "Try again", event_clicked, (void *)(uintptr_t)APP_EVENT_RETRY_PIN);
+        ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         break;
     case APP_STATE_PREPARING_COLLECTION:
         label(screen, "Preparing encrypted collection...");
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         break;
     case APP_STATE_SHOW_RECOVERY_ONCE:
         recovery_screen();
@@ -393,11 +414,10 @@ static void render(void)
     case APP_STATE_WRONG_PIN:
         if (collection_read_pending()) {
             label(screen, "Reading collection...");
-            button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
+            ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
         } else {
             label(screen, "Unlock collection");
-            if (state == APP_STATE_WRONG_PIN) label(screen, "PIN or vault authentication failed.");
-            if (collection_root_available() && collection_retry_available()) keypad("Unlock");
+            if (collection_root_available() && collection_retry_available()) keypad("Unlock", false);
         }
         break;
     case APP_STATE_RETRY_DELAY:
@@ -406,7 +426,7 @@ static void render(void)
         break;
     case APP_STATE_UNLOCKING:
         label(screen, "Verifying PIN...");
-        button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         break;
     case APP_STATE_SAVING:
         label(screen, "Saving and verifying collection...");
@@ -429,14 +449,14 @@ static void render(void)
     case APP_STATE_STORAGE_ERROR:
         label(screen, "Storage error");
         label(screen, result_text());
-        button(screen, "Check card again", retry_mount_clicked, NULL);
+        ui_button(screen, "Check card again", retry_mount_clicked, NULL);
         break;
     default:
         label(screen, "Collection detected. Reinsert the card to check its device slot.");
         break;
     }
-    if (state != APP_STATE_SAVING && state != APP_STATE_SHOW_RECOVERY_ONCE)
-        button(screen, "Diagnostics", diagnostic_clicked, NULL);
+    if (state != APP_STATE_SAVING && state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
+        ui_button(screen, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
     drawn_state = state;
     drawn_pending = collection_read_pending();
     drawn_result = collection_last_result();
@@ -452,7 +472,7 @@ void collection_ui_init(lv_obj_t *diagnostics)
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x101216), 0);
     lv_obj_set_style_text_color(screen, lv_color_hex(0xF2F4F6), 0);
     lv_obj_set_style_pad_all(screen, 12, 0);
-    lv_obj_set_style_pad_row(screen, 8, 0);
+    lv_obj_set_style_pad_row(screen, 6, 0);
     collection_ui_show();
 }
 

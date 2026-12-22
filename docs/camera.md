@@ -63,7 +63,8 @@ No network service or image file storage is used.
 
 Unlock a collection and tap **Scan QR**. The camera worker starts a VGA
 (640 × 480) grayscale scan at 20 MHz. A 240 × 180 grayscale viewfinder is
-transferred under a mutex to LVGL, which converts it to RGB565. The full
+transferred under a mutex to LVGL, which converts it to RGB565 and displays
+it beside the scan controls in landscape. The full
 resolution frame goes to quirc. The scanner bounds frame processing to
 roughly eight passes per second (subject to actual capture/decode time).
 It displays the measured preview update rate and latest decode duration.

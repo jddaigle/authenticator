@@ -70,7 +70,7 @@ static void test_collection_setup_and_write_permission(void)
 {
     fixture_t test = {0};
     app_session_init(&test.session, 0);
-    assert(test.session.idle_timeout_ms == APP_SESSION_DEFAULT_IDLE_MS);
+    assert(test.session.idle_timeout_ms == UINT64_C(43200000));
     expect(&test, APP_STATE_BOOT);
     action(&test, APP_EVENT_START_SETUP);
     expect_no_access(&test);

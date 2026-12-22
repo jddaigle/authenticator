@@ -17,6 +17,7 @@
 #include "crypto_tests.h"
 #include "ui.h"
 #include "collection_ui.h"
+#include "landscape_layout.h"
 
 static const char *TAG = "hw_diag";
 static lv_obj_t *dashboard;
@@ -243,12 +244,10 @@ static void open_clock_editor(lv_event_t *event)
 {
     lv_obj_t *screen = lv_obj_create(NULL);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *form = lv_obj_create(screen);
-    lv_obj_set_size(form, LV_PCT(100), 244);
-    lv_obj_set_flex_flow(form, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(form, 10, 0);
-    lv_obj_set_style_pad_row(form, 5, 0);
-    lv_obj_clear_flag(form, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_style_pad_all(screen, 10, 0);
+    lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_PCT(100), 8);
+    lv_obj_t *form = ui_flow(body, LV_FLEX_FLOW_COLUMN, 202, LV_PCT(100), 7);
+    lv_obj_add_flag(form, LV_OBJ_FLAG_SCROLLABLE);
 
     add_label(form, "Set UTC\nYYYYMMDDhhmmss");
     clock_entry = lv_textarea_create(form);
@@ -261,8 +260,8 @@ static void open_clock_editor(lv_event_t *event)
     add_button(form, "Save UTC and checkpoint", clock_submit, NULL);
     add_button(form, "Cancel", close_clock_editor, NULL);
 
-    lv_obj_t *keyboard = lv_keyboard_create(screen);
-    lv_obj_set_height(keyboard, 224);
+    lv_obj_t *keyboard = lv_keyboard_create(body);
+    lv_obj_set_size(keyboard, 250, LV_PCT(100));
     lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_NUMBER);
     lv_keyboard_set_textarea(keyboard, clock_entry);
     lv_obj_add_event_cb(clock_entry, clock_submit, LV_EVENT_READY, NULL);
@@ -495,6 +494,12 @@ static void open_collection(lv_event_t *event)
 
 void ui_show_diagnostics(void)
 {
+#if LV_USE_THEME_DEFAULT
+    lv_disp_t *display = lv_disp_get_default();
+    lv_theme_t *theme = lv_theme_default_init(display, lv_color_hex(0x58731D),
+                                               lv_color_hex(0x343B44), true, LV_FONT_DEFAULT);
+    lv_disp_set_theme(display, theme);
+#endif
     // Capture the RTC before any screen interaction can modify it.
     time_t boot_utc = 0;
     board_rtc_state_t boot_rtc = board_rtc_read(&boot_utc);
@@ -511,7 +516,7 @@ void ui_show_diagnostics(void)
     setup_page(test_tab);
     setup_page(totp_tab);
 
-    add_label(sys_tab, "Waveshare Type B  /  Diagnostics");
+    add_label(sys_tab, "Waveshare Type B  /  Settings");
     add_button(sys_tab, "Authenticator", open_collection, NULL);
     const char *firmware_version = esp_app_get_description()->version;
     ESP_LOGI(TAG, "Firmware %s, built %s", firmware_version, FIRMWARE_BUILD_TIMESTAMP);

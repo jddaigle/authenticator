@@ -44,7 +44,7 @@ formatting or root-level vault initialization.
 
 ## Timing and data ownership
 
-Idle and retry delays use elapsed monotonic time. Idle defaults to 30 seconds
+Idle and retry delays use elapsed monotonic time. Idle defaults to 12 hours
 and can be overridden when the controller is initialized. Clock trust is
 separate application state. An RTC correction cannot grant authentication or
 change a retry or inactivity deadline. Code display requires an authenticated

@@ -1,4 +1,5 @@
 #include "scan_ui.h"
+#include "landscape_layout.h"
 #include "collection_ui.h"
 #include "scanner.h"
 #include "app_controller.h"
@@ -31,14 +32,7 @@ static void event_clicked(lv_event_t *event)
 
 static void button(lv_obj_t *parent, const char *text, app_event_kind_t event)
 {
-    lv_obj_t *object = lv_btn_create(parent);
-    lv_obj_set_size(object, LV_PCT(100), 44);
-    lv_obj_set_style_bg_color(object, lv_color_hex(0x252B32), 0);
-    lv_obj_set_style_radius(object, 7, 0);
-    lv_obj_t *caption = lv_label_create(object);
-    lv_label_set_text(caption, text);
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(object, event_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)event);
+    ui_button(parent, text, event_clicked, (void *)(uintptr_t)event);
 }
 
 void scan_ui_clear(void)
@@ -67,18 +61,20 @@ void scan_ui_before_render(void)
 void scan_ui_render(lv_obj_t *parent, bool qvga)
 {
     label(parent, qvga ? "Scan TOTP QR · QVGA" : "Scan TOTP QR · VGA");
+    lv_obj_t *body = ui_flow(parent, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 10);
     gray = heap_caps_malloc(SCANNER_PREVIEW_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     pixels = heap_caps_calloc(SCANNER_PREVIEW_BYTES, sizeof(*pixels), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (gray && pixels) {
-        canvas = lv_canvas_create(parent);
+        canvas = lv_canvas_create(body);
         lv_canvas_set_buffer(canvas, pixels, SCANNER_PREVIEW_WIDTH, SCANNER_PREVIEW_HEIGHT, LV_IMG_CF_TRUE_COLOR);
-        message = label(parent, "Starting camera...");
-        metrics = label(parent, "");
-    } else {
-        label(parent, "Preview memory unavailable. Use manual entry.");
     }
-    button(parent, "Manual entry", APP_EVENT_START_ACCOUNT_MANUAL);
-    button(parent, "Cancel", APP_EVENT_CANCEL);
+    lv_obj_t *controls = ui_flow(body, LV_FLEX_FLOW_COLUMN, 206, LV_SIZE_CONTENT, 7);
+    if (gray && pixels) {
+        message = label(controls, "Starting camera...");
+        metrics = label(controls, "");
+    } else label(controls, "Preview memory unavailable. Use manual entry.");
+    button(controls, "Manual entry", APP_EVENT_START_ACCOUNT_MANUAL);
+    button(controls, "Cancel", APP_EVENT_CANCEL);
 }
 
 void scan_ui_update(void)

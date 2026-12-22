@@ -3,8 +3,8 @@
 The authenticator now opens the account list after a verified PIN unlock or
 initial collection creation. One FAT32 card contains one encrypted collection
 with up to 256 accounts. The list displays issuer, account name, live code
-and seconds remaining. Six accounts are presented per page, with scrolling and
-Previous/Next navigation for larger collections. Lock is available directly
+and seconds remaining. Six accounts are presented per page in two landscape columns, with scrolling
+and Previous/Next navigation for larger collections. Lock is available directly
 from the list.
 
 ## Add and edit
@@ -59,7 +59,7 @@ second. Clock errors suppress all codes and clear caches; card removal and
 lock also clear the displayed codes.
 
 The RTC is a manually maintained offline clock. A running valid calendar does
-not establish independent accuracy. Use **Diagnostics → System → Set UTC**
+not establish independent accuracy. Use **Settings → System → Set UTC**
 to set the current UTC date and time. Returning to the authenticator requires
 PIN unlock. Account add/edit/delete operations remain available with an
 invalid clock. Trusted time synchronization, drift assessment and advanced

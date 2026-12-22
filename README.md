@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. Run `./tools/test-scanner.sh` for the QR decoder at VGA and QVGA. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. Run `./tools/test-scanner.sh` for the QR decoder at VGA and QVGA. Run `./tools/test-display.sh` for the landscape framebuffer and touch transform. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -78,14 +78,14 @@ press and release RESET, then release BOOT. Check the port again.
 | MicroSD | Tap **Run write and read test**. Expect **Pass** for Write + sync and Read + compare, then **OK** for cleanup. The test uses a new 512-byte temporary file, closes and reopens it, verifies its bytes and length, and removes it. Wait for the result before removing the card. |
 | MicroSD | Tap **Run vault transaction test**. Expect **Vault transaction Pass** after verified creation, update and backup restore inside an isolated disposable directory. See [vault transactions](docs/vault-storage.md) for interruption tests and cleanup. |
 | Screen | Tap **Display color test** and step through red, green, blue, white and black. Check orientation, color order, artifacts and stuck pixels. Tap black to return. |
-| Screen | Move a finger to check X/Y. Coordinates use the top-left origin. In **Touch accuracy test**, tap five target centers. A hit is within 18 px of the center. The test reports the measured offset and total; an off-target tap leaves the current target selected. |
+| Screen | Move a finger to check X/Y. Coordinates use the landscape top-left origin (X 0–479, Y 0–319). In **Touch accuracy test**, tap five target centers. A hit is within 18 px of the center. The test reports the measured offset and total; an off-target tap leaves the current target selected. |
 | Screen | Move the backlight slider through its 10–100% PWM range. Verify a visible brightness change with the panel still readable at the low end. |
 
 The media monitor polls every 250 ms with a responsive card and every second without one. A one-second health deadline invalidates stale card sessions. Detection depends on SD bus responses because the socket switch is unwired. Rapid swaps between checks and commands already accepted by a card cannot be ruled out. Collection inspection checks the structure of the three known vault artifacts and performs no writes. It reports structurally valid files as needing unlock. During a transaction, successful worker-side card checks refresh the same health deadline.
 
 ### Collection setup and login
 
-The firmware now opens the authenticator screen. Select **Diagnostics** to
+The firmware now opens the authenticator screen. Select **Settings** to
 access the hardware tests below. The normal build requires the configured
 protected HMAC root. For a disposable test card on an unprovisioned device,
 use the explicit test-root variant documented in [collection setup](docs/collection-setup.md).
@@ -95,7 +95,7 @@ No eFuses are programmed by this firmware.
 
 After PIN unlock, select **+ Add account**, provide the issuer, account name
 and Base32 secret, review and confirm. Tap an existing row to edit or delete.
-Use **System → Set UTC** in Diagnostics if the account list shows UTC
+Use **System → Set UTC** in Settings if the account list shows UTC
 unavailable. See [account management](docs/accounts.md) for testing,
 editing, deletion and clock behavior.
 
@@ -174,8 +174,10 @@ comes from that revision's `bsp_display.c`.
 | Camera (OV5640) | D0–D7 GPIO 45, 47, 48, 46, 42, 40, 39, 21; XCLK 38; PCLK 41; VSYNC 17; HREF 18; PWDN EXIO0; SCCB on I²C0 |
 | RTC and PMU | PCF85063A at 0x51, AXP2101 at 0x34 on I²C0 |
 
-The 40 MHz QSPI driver sends a full RGB565 frame from PSRAM in ten
-48-row DMA transfers. Keep the first transfer at row zero. Driver
+The logical LVGL screen is fixed at 480 × 320 landscape. The 40 MHz QSPI
+driver rotates the full RGB565 frame from PSRAM into ten native 320 × 48
+DMA strips. Touch coordinates use the inverse rotation. See [landscape
+interface](docs/landscape.md) for the layout and validation procedure. Keep the first transfer at row zero. Driver
 1.0.1~1 uses a continuation command for subsequent rows and takes
 `false` to turn the panel on. Recheck both behaviors when upgrading.
 

@@ -1,5 +1,6 @@
 #include "panel_tests.h"
 #include "board_status.h"
+#include "board_display.h"
 #include "esp_log.h"
 
 static const char *TAG = "panel_test";
@@ -19,7 +20,8 @@ static const struct {
 };
 
 static const lv_point_t points[] = {
-    {27, 99}, {292, 99}, {160, 239}, {27, 406}, {292, 406},
+    {27, 78}, {BOARD_DISPLAY_WIDTH - 28, 78}, {BOARD_DISPLAY_WIDTH / 2, BOARD_DISPLAY_HEIGHT / 2},
+    {27, BOARD_DISPLAY_HEIGHT - 77}, {BOARD_DISPLAY_WIDTH - 28, BOARD_DISPLAY_HEIGHT - 77},
 };
 enum { TOLERANCE = 18 };
 

@@ -1,5 +1,6 @@
 #include "account_ui.h"
 #include "scan_ui.h"
+#include "landscape_layout.h"
 #include "collection_ui.h"
 #include "collection.h"
 #include "vault.h"
@@ -47,18 +48,7 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text, bool use_static)
     return object;
 }
 
-static lv_obj_t *button(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *data)
-{
-    lv_obj_t *object = lv_btn_create(parent);
-    lv_obj_set_size(object, LV_PCT(100), 44);
-    lv_obj_set_style_bg_color(object, lv_color_hex(0x252B32), 0);
-    lv_obj_set_style_radius(object, 7, 0);
-    lv_obj_t *caption = lv_label_create(object);
-    lv_label_set_text(caption, text);
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(object, cb, LV_EVENT_CLICKED, data);
-    return object;
-}
+
 
 static void dispatch(app_event_kind_t kind)
 {
@@ -194,20 +184,16 @@ static void account_list(void)
 {
     unsigned count = collection_account_count();
     if (collection_name(name)) label(parent_screen, name, true);
-    lv_obj_t *actions = lv_obj_create(parent_screen);
-    lv_obj_set_size(actions, LV_PCT(100), 46);
-    lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_all(actions, 0, 0);
-    lv_obj_set_style_border_width(actions, 0, 0);
-    lv_obj_set_style_bg_opa(actions, LV_OPA_TRANSP, 0);
-    lv_obj_clear_flag(actions, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *add = button(actions, "+ Add account", add_clicked, NULL);
-    lv_obj_set_width(add, LV_PCT(64));
+    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    lv_obj_t *add = ui_button(actions, "+ Add account", add_clicked, NULL);
+    lv_obj_set_width(add, LV_PCT(38));
+    ui_primary(add);
     if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(add, LV_STATE_DISABLED);
-    lv_obj_t *lock = button(actions, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
-    lv_obj_set_width(lock, LV_PCT(30));
-    lv_obj_t *scan = button(parent_screen, "Scan QR", scan_clicked, NULL);
+    lv_obj_t *scan = ui_button(actions, "Scan QR", scan_clicked, NULL);
+    lv_obj_set_width(scan, LV_PCT(33));
     if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
+    lv_obj_t *lock = ui_button(actions, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
+    lv_obj_set_width(lock, LV_PCT(25));
     status = label(parent_screen, "", false);
     if (!app_controller_session()->clock_trusted)
         label(parent_screen, "UTC unavailable. Set UTC in System diagnostics.", false);
@@ -229,22 +215,23 @@ static void account_list(void)
         lv_obj_set_style_border_width(nav, 0, 0);
         lv_obj_set_style_bg_opa(nav, LV_OPA_TRANSP, 0);
         lv_obj_clear_flag(nav, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_t *previous = button(nav, "Previous", page_clicked, NULL);
+        lv_obj_t *previous = ui_button(nav, "Previous", page_clicked, NULL);
         lv_obj_set_width(previous, LV_PCT(47));
         if (!page) lv_obj_add_state(previous, LV_STATE_DISABLED);
-        lv_obj_t *next = button(nav, "Next", page_clicked, (void *)(uintptr_t)1);
+        lv_obj_t *next = ui_button(nav, "Next", page_clicked, (void *)(uintptr_t)1);
         lv_obj_set_width(next, LV_PCT(47));
         if (page + 1 >= pages) lv_obj_add_state(next, LV_STATE_DISABLED);
     }
+    lv_obj_t *cards = ui_flow(parent_screen, LV_FLEX_FLOW_ROW_WRAP, LV_PCT(100), LV_SIZE_CONTENT, 6);
     for (unsigned i = page * PAGE_ROWS; i < count && row_count < PAGE_ROWS; i++) {
         account_row_t *row = &rows[row_count];
         if (!collection_account_view(i, &row->view)) break;
         row->index = i;
         row_count++;
-        lv_obj_t *card = lv_btn_create(parent_screen);
-        lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_t *card = lv_btn_create(cards);
+        lv_obj_set_size(card, LV_PCT(49), LV_SIZE_CONTENT);
         lv_obj_set_style_bg_color(card, lv_color_hex(0x1D2127), 0);
-        lv_obj_set_style_pad_all(card, 10, 0);
+        lv_obj_set_style_pad_all(card, 8, 0);
         lv_obj_set_style_pad_row(card, 3, 0);
         lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
         lv_obj_add_event_cb(card, edit_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
@@ -253,11 +240,17 @@ static void account_list(void)
         }
         label(card, row->view.account, true);
         memcpy(row->code, "------", 7);
-        row->code_label = label(card, row->code, true);
+        lv_obj_t *code_row = ui_flow(card, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 4);
+        lv_obj_set_flex_align(code_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        row->code_label = label(code_row, row->code, true);
+        lv_obj_set_width(row->code_label, LV_PCT(67));
 #if LV_FONT_MONTSERRAT_20
         lv_obj_set_style_text_font(row->code_label, &lv_font_montserrat_20, 0);
 #endif
-        row->count_label = label(card, row->countdown, true);
+        row->count_label = label(code_row, row->countdown, true);
+        lv_obj_set_width(row->count_label, LV_PCT(29));
+        lv_obj_set_style_text_align(row->count_label, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_color(row->count_label, lv_color_hex(0xB5F52B), 0);
     }
 }
 
@@ -284,10 +277,10 @@ static void keyboard_done(lv_event_t *event)
     lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
 }
 
-static lv_obj_t *text_field(const char *title, const char *value, unsigned max_length)
+static lv_obj_t *text_field(lv_obj_t *parent, const char *title, const char *value, unsigned max_length)
 {
-    label(parent_screen, title, false);
-    lv_obj_t *object = lv_textarea_create(parent_screen);
+    label(parent, title, false);
+    lv_obj_t *object = lv_textarea_create(parent);
     lv_obj_set_width(object, LV_PCT(100));
     lv_textarea_set_one_line(object, true);
     lv_textarea_set_max_length(object, max_length);
@@ -355,18 +348,24 @@ static void secret_key_clicked(lv_event_t *event)
 static void secret_editor(void)
 {
     static const char *const keys[] = {
-        "A","B","C","D","E","F","\n", "G","H","I","J","K","L","\n",
-        "M","N","O","P","Q","R","\n", "S","T","U","V","W","X","\n",
-        "Y","Z","2","3","4","5","\n", "6","7","Delete","Done",""
+        "A","B","C","D","E","F","G","H","\n",
+        "I","J","K","L","M","N","O","P","\n",
+        "Q","R","S","T","U","V","W","X","\n",
+        "Y","Z","2","3","4","5","6","7","\n",
+        "Delete","Done",""
     };
     label(parent_screen, "Enter Base32 secret", false);
-    secret_count = label(parent_screen, "", false);
+    lv_obj_t *top = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    secret_count = label(top, "", false);
+    lv_obj_set_width(secret_count, LV_PCT(64));
     lv_label_set_text_fmt(secret_count, "%u Base32 characters entered", (unsigned)form.secret_length);
+    lv_obj_t *cancel = ui_button(top, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_set_width(cancel, LV_PCT(33));
     lv_obj_t *matrix = lv_btnmatrix_create(parent_screen);
-    lv_obj_set_size(matrix, LV_PCT(100), 260);
+    lv_obj_set_size(matrix, LV_PCT(100), 200);
     lv_btnmatrix_set_map(matrix, (const char **)keys);
     lv_obj_add_event_cb(matrix, secret_key_clicked, LV_EVENT_VALUE_CHANGED, NULL);
-    button(parent_screen, "Cancel account", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
 }
 
 static void review_clicked(lv_event_t *event)
@@ -396,24 +395,33 @@ static void account_editor(void)
         collection_result_t last = collection_last_result();
         if (last == COLLECTION_RESULT_CAMERA || last == COLLECTION_RESULT_DUPLICATE ||
             last == COLLECTION_RESULT_BUSY) label(parent_screen, error_text(), false);
-        button(parent_screen, "Scan QR (VGA)", scan_clicked, NULL);
-        button(parent_screen, "Scan QR (QVGA)", scan_clicked, (void *)(uintptr_t)1);
+        lv_obj_t *scan_options = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+        lv_obj_set_width(ui_button(scan_options, "Scan QR (VGA)", scan_clicked, NULL), LV_PCT(49));
+        lv_obj_set_width(ui_button(scan_options, "Scan QR (QVGA)", scan_clicked, (void *)(uintptr_t)1), LV_PCT(49));
     }
-    issuer_input = text_field("Issuer (optional)", form.fields.issuer, TOTP_FIELD_MAX);
-    account_input = text_field("Account name", form.fields.account, TOTP_FIELD_MAX);
-    label(parent_screen, "Algorithm", false);
-    algorithm_input = lv_dropdown_create(parent_screen);
+    lv_obj_t *names = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 6);
+    lv_obj_t *issuer_col = ui_flow(names, LV_FLEX_FLOW_COLUMN, LV_PCT(49), LV_SIZE_CONTENT, 3);
+    lv_obj_t *account_col = ui_flow(names, LV_FLEX_FLOW_COLUMN, LV_PCT(49), LV_SIZE_CONTENT, 3);
+    issuer_input = text_field(issuer_col, "Issuer (optional)", form.fields.issuer, TOTP_FIELD_MAX);
+    account_input = text_field(account_col, "Account name", form.fields.account, TOTP_FIELD_MAX);
+
+    lv_obj_t *parameters = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 6);
+    lv_obj_t *algorithm_col = ui_flow(parameters, LV_FLEX_FLOW_COLUMN, LV_PCT(32), LV_SIZE_CONTENT, 3);
+    lv_obj_t *digits_col = ui_flow(parameters, LV_FLEX_FLOW_COLUMN, LV_PCT(32), LV_SIZE_CONTENT, 3);
+    lv_obj_t *period_col = ui_flow(parameters, LV_FLEX_FLOW_COLUMN, LV_PCT(32), LV_SIZE_CONTENT, 3);
+    label(algorithm_col, "Algorithm", false);
+    algorithm_input = lv_dropdown_create(algorithm_col);
     lv_obj_set_width(algorithm_input, LV_PCT(100));
     lv_dropdown_set_options_static(algorithm_input, "SHA1\nSHA256\nSHA512");
     lv_dropdown_set_selected(algorithm_input, form.fields.algorithm);
-    label(parent_screen, "Digits", false);
-    digits_input = lv_dropdown_create(parent_screen);
+    label(digits_col, "Digits", false);
+    digits_input = lv_dropdown_create(digits_col);
     lv_obj_set_width(digits_input, LV_PCT(100));
     lv_dropdown_set_options_static(digits_input, "6\n8");
     lv_dropdown_set_selected(digits_input, form.fields.digits == 8);
     char period[12];
     snprintf(period, sizeof(period), "%u", form.fields.period);
-    period_input = text_field("Period (15–120 seconds)", period, 3);
+    period_input = text_field(period_col, "Period (seconds)", period, 3);
     lv_textarea_set_accepted_chars(period_input, "0123456789");
     if (form.index != SIZE_MAX && !form.replace_secret)
         label(parent_screen, "Existing secret retained", false);
@@ -421,17 +429,22 @@ static void account_editor(void)
         lv_obj_t *count = label(parent_screen, "", false);
         lv_label_set_text_fmt(count, "%u secret characters entered", (unsigned)form.secret_length);
     }
-    button(parent_screen, form.index == SIZE_MAX ? "Enter secret" : "Replace secret", secret_clicked, NULL);
-    if (form.index != SIZE_MAX && form.replace_secret)
-        button(parent_screen, "Keep existing secret", keep_secret_clicked, NULL);
-    button(parent_screen, "Review account", review_clicked, NULL);
-    if (form.index != SIZE_MAX)
-        button(parent_screen, "Delete account", event_clicked, (void *)(uintptr_t)APP_EVENT_CONFIRM_ACCOUNT_DELETE);
-    button(parent_screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    lv_obj_set_width(ui_button(actions, form.index == SIZE_MAX ? "Enter secret" : "Replace secret", secret_clicked, NULL), LV_PCT(32));
+    lv_obj_t *review = ui_button(actions, "Review account", review_clicked, NULL);
+    lv_obj_set_width(review, LV_PCT(33));
+    ui_primary(review);
+    lv_obj_set_width(ui_button(actions, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL), LV_PCT(31));
+    if (form.index != SIZE_MAX) {
+        lv_obj_t *edit_actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+        if (form.replace_secret)
+            lv_obj_set_width(ui_button(edit_actions, "Keep existing secret", keep_secret_clicked, NULL), LV_PCT(49));
+        lv_obj_set_width(ui_button(edit_actions, "Delete account", event_clicked, (void *)(uintptr_t)APP_EVENT_CONFIRM_ACCOUNT_DELETE), LV_PCT(49));
+    }
     status = label(parent_screen, "", false);
 
     keyboard = lv_keyboard_create(parent_screen);
-    lv_obj_set_size(keyboard, LV_PCT(100), 186);
+    lv_obj_set_size(keyboard, LV_PCT(100), 158);
     lv_obj_add_flag(keyboard, LV_OBJ_FLAG_FLOATING);
     lv_obj_align(keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
     lv_keyboard_set_textarea(keyboard, NULL);
@@ -463,7 +476,7 @@ static void confirm(bool removing)
     bool ok = removing ? collection_account_view(form.index, &confirmation) : collection_draft_view(&confirmation);
     if (!ok) {
         label(parent_screen, "Account unavailable.", false);
-        button(parent_screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+        ui_button(parent_screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         return;
     }
     label(parent_screen, removing ? "Delete this account?" : "Confirm account", false);
@@ -477,8 +490,16 @@ static void confirm(bool removing)
                               confirmation.digits, confirmation.period);
         label(parent_screen, form.replace_secret ? "Secret entered (hidden)" : "Existing secret retained", false);
     }
-    button(parent_screen, removing ? "Confirm delete" : "Save account", removing ? delete_clicked : save_clicked, NULL);
-    button(parent_screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    lv_obj_t *confirm_button = ui_button(actions, removing ? "Confirm delete" : "Save account",
+                                         removing ? delete_clicked : save_clicked, NULL);
+    lv_obj_set_width(confirm_button, LV_PCT(49));
+    if (removing) {
+        lv_obj_set_style_bg_color(confirm_button, lv_color_hex(0xFF827D), LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(confirm_button, lv_color_hex(0xE46964), LV_STATE_PRESSED);
+        lv_obj_set_style_text_color(lv_obj_get_child(confirm_button, 0), lv_color_hex(0x101216), 0);
+    } else ui_primary(confirm_button);
+    lv_obj_set_width(ui_button(actions, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL), LV_PCT(49));
     status = label(parent_screen, "", false);
 }
 
@@ -515,7 +536,7 @@ void account_ui_update(int64_t utc)
         totp_result_t result = collection_account_code(row->index, utc, &row->cache, &display);
         const char *code = result == TOTP_OK ? display.code : "------";
         char countdown[24] = "";
-        if (result == TOTP_OK) snprintf(countdown, sizeof(countdown), "%u seconds remaining", display.seconds_left);
+        if (result == TOTP_OK) snprintf(countdown, sizeof(countdown), "%u s", display.seconds_left);
         if (strcmp(row->code, code)) {
             vault_crypto_clear(row->code, sizeof(row->code));
             memcpy(row->code, code, strlen(code) + 1);

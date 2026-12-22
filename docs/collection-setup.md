@@ -1,6 +1,6 @@
 # Collection setup and PIN unlock (#12)
 
-The firmware opens the authenticator screen at boot. The **Diagnostics**
+The firmware opens the authenticator screen at boot. The **Settings**
 button returns to the original hardware test dashboard. An **Authenticator**
 button on its System tab returns to the application. Leaving the application
 locks the collection and clears sensitive state.
@@ -52,7 +52,8 @@ Neither build changes eFuses, secure boot or flash encryption.
    performs no automatic formatting.
 2. Open **New collection**, optionally select **Change name** (default
    Personal), and tap **Create collection**.
-3. Enter and confirm a six-digit PIN using the masked numeric pad.
+3. Enter and confirm a six-digit PIN using the masked numeric pad beside the
+   PIN display in landscape.
    Mismatched entries clear both PINs and prompt for retry.
 4. The KDF worker constructs an encrypted snapshot in RAM, with random
    independent vault ID, DEK, recovery key, salts and nonces. No file is
@@ -98,8 +99,9 @@ the TOTP engine only while the session and RTC are valid.
 The existing storage monitor continues health checks while the KDF lane
 runs. The worker transfer is cleared on cancellation, lock and removal,
 or released by its owning worker if already taken. Epoch checks discard
-stale results. A 30-second inactivity timeout and the **Lock** button clear
-the authenticated session. An invalid RTC keeps code display disabled. The account list uses the
+stale results. A 12-hour inactivity timeout and the **Lock** button clear
+the authenticated session. Restarting or powering off the device also requires
+PIN authentication on the next boot. An invalid RTC keeps code display disabled. The account list uses the
 existing RTC validity check and manual UTC setting; advanced clock-trust
 work remains deferred.
 
@@ -153,7 +155,7 @@ On a disposable card with the explicit test-root build:
   delay and confirm the remaining time continues.
 - Initialize a second blank test card. Confirm independent vault IDs and
   recovery keys. Existing files on the first card remain intact.
-- Verify inactivity lock and return to Diagnostics.
+- Verify inactivity lock after 12 hours and return to Settings.
 
 Test report: all collection, session, worker, vault, transaction, crypto and TOTP
 host suites passed. Both the hardware-root and explicit test-root ESP-IDF
