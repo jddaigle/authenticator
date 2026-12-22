@@ -2,6 +2,7 @@
 
 #include "app_controller.h"
 #include "vault_crypto_esp.h"
+#include "totp.h"
 
 enum {
     COLLECTION_RECOVERY_CHARS = 52,
@@ -21,6 +22,9 @@ typedef enum {
     COLLECTION_RESULT_FULL,
     COLLECTION_RESULT_READ_ONLY,
     COLLECTION_RESULT_BUSY,
+    COLLECTION_RESULT_DUPLICATE,
+    COLLECTION_RESULT_INVALID_ACCOUNT,
+    COLLECTION_RESULT_CAPACITY,
 } collection_result_t;
 
 bool collection_init(void);
@@ -35,6 +39,25 @@ unsigned collection_account_count(void);
 bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name);
 bool collection_login(const uint8_t pin[VAULT_PIN_BYTES]);
 bool collection_acknowledge(void);
+
+typedef struct {
+    char issuer[TOTP_FIELD_MAX + 1];
+    char account[TOTP_FIELD_MAX + 1];
+    totp_algorithm_t algorithm;
+    unsigned digits;
+    unsigned period;
+} collection_account_view_t;
+
+// Main task only. No secret bytes are exposed to UI.
+bool collection_name(char out[TOTP_FIELD_MAX + 1]);
+bool collection_account_view(size_t index, collection_account_view_t *view);
+bool collection_draft_view(collection_account_view_t *view);
+totp_result_t collection_account_code(size_t index, int64_t utc, totp_cache_t *cache, totp_display_t *display);
+bool collection_account_prepare(size_t index, totp_text_t issuer, totp_text_t account,
+    totp_text_t secret, bool replace_secret, totp_algorithm_t algorithm, unsigned digits, unsigned period);
+bool collection_account_save(void);
+bool collection_account_delete(size_t index);
+
 
 // Only available during the one-time recovery screen. Caller owns and clears
 // its text buffers. The QR payload identifies the collection as well as key.

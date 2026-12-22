@@ -377,9 +377,45 @@ static void test_existing_artifacts_block_initialization(void)
     expect_no_access(&test);
 }
 
+static void test_account_edits_without_clock(void)
+{
+    fixture_t test = {0};
+    app_session_init(&test.session, 0);
+    login(&test, false);
+    expect(&test, APP_STATE_CLOCK_INVALID);
+    assert(!app_session_can_show_codes(&test.session));
+    action(&test, APP_EVENT_START_ACCOUNT_MANUAL);
+    expect(&test, APP_STATE_MANUAL_ACCOUNT);
+    action(&test, APP_EVENT_ACCOUNT_MANUAL_ACCEPTED);
+    expect(&test, APP_STATE_CONFIRM_ACCOUNT);
+    assert(action(&test, APP_EVENT_ACCOUNT_SAVE_CONFIRMED) & APP_EFFECT_SAVE);
+    assert(app_session_can_write(&test.session, test.session.epoch));
+    worker_result(&test, APP_EVENT_SAVE_VERIFIED);
+    expect(&test, APP_STATE_CLOCK_INVALID);
+    assert(!app_session_can_show_codes(&test.session));
+
+    action(&test, APP_EVENT_OPEN_ACCOUNT_EDIT);
+    expect(&test, APP_STATE_EDIT_ACCOUNT);
+    action(&test, APP_EVENT_ACCOUNT_MANUAL_ACCEPTED);
+    expect(&test, APP_STATE_CONFIRM_ACCOUNT);
+    action(&test, APP_EVENT_CANCEL);
+    expect(&test, APP_STATE_CLOCK_INVALID);
+    action(&test, APP_EVENT_OPEN_ACCOUNT_EDIT);
+    action(&test, APP_EVENT_CONFIRM_ACCOUNT_DELETE);
+    expect(&test, APP_STATE_CONFIRM_DELETE);
+    assert(action(&test, APP_EVENT_ACCOUNT_SAVE_CONFIRMED) & APP_EFFECT_SAVE);
+    assert(test.session.pending_write == APP_WRITE_DELETE_ACCOUNT);
+    app_epoch_t saving = test.session.epoch;
+    action(&test, APP_EVENT_CARD_REMOVED);
+    dispatch(&test, (app_event_t){.kind = APP_EVENT_SAVE_VERIFIED, .epoch = saving});
+    expect(&test, APP_STATE_NO_CARD);
+    expect_no_access(&test);
+}
+
 int main(void)
 {
     test_existing_artifacts_block_initialization();
+    test_account_edits_without_clock();
     test_collection_setup_and_write_permission();
     test_retry_clock_and_auto_lock();
     test_restored_retry_and_completion_at_idle_deadline();

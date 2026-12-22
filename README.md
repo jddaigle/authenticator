@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -90,6 +90,14 @@ access the hardware tests below. The normal build requires the configured
 protected HMAC root. For a disposable test card on an unprovisioned device,
 use the explicit test-root variant documented in [collection setup](docs/collection-setup.md).
 No eFuses are programmed by this firmware.
+
+### TOTP accounts
+
+After PIN unlock, select **+ Add account**, provide the issuer, account name
+and Base32 secret, review and confirm. Tap an existing row to edit or delete.
+Use **System → Set UTC** in Diagnostics if the account list shows UTC
+unavailable. See [account management](docs/accounts.md) for testing,
+editing, deletion and clock behavior.
 
 ### Crypto self-test
 
@@ -181,8 +189,7 @@ development layout with no OTA slots or secret partition.
 
 The following features are **design work only** and require separate review.
 
-- Integrate the RFC-tested TOTP engine with authenticated vault accounts and
-  the production screens.
+- Add camera-based TOTP QR provisioning to the manual account workflow.
 - Integrate recovery-key import and explicit backup confirmation with verified MicroSD transactions.
 - Implement recovery-key import and device access replacement procedures.
 - Design authenticated time synchronization and evaluate offline RTC drift

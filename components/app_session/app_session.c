@@ -529,17 +529,18 @@ static app_effects_t user_event(app_session_t *session, app_event_kind_t kind, u
         }
         break;
     case APP_EVENT_START_ACCOUNT_MANUAL:
-        if (session->state == APP_STATE_SCAN_ACCOUNT || app_session_can_show_codes(session)) {
+        if (session->authenticated && (session->state == APP_STATE_SCAN_ACCOUNT ||
+            session->state == APP_STATE_UNLOCKED || session->state == APP_STATE_CLOCK_INVALID)) {
             return enter(session, APP_STATE_MANUAL_ACCOUNT) | APP_EFFECT_CLEAR_INPUT;
         }
         break;
     case APP_EVENT_ACCOUNT_MANUAL_ACCEPTED:
-        if (session->state == APP_STATE_MANUAL_ACCOUNT && session->authenticated) {
+        if (session->authenticated && (session->state == APP_STATE_MANUAL_ACCOUNT || session->state == APP_STATE_EDIT_ACCOUNT)) {
             return enter(session, APP_STATE_CONFIRM_ACCOUNT);
         }
         break;
     case APP_EVENT_OPEN_ACCOUNT_EDIT:
-        if (app_session_can_show_codes(session)) {
+        if (session->authenticated && (session->state == APP_STATE_UNLOCKED || session->state == APP_STATE_CLOCK_INVALID)) {
             return enter(session, APP_STATE_EDIT_ACCOUNT);
         }
         break;

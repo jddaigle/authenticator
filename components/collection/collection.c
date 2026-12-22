@@ -1,4 +1,5 @@
 #include "collection.h"
+#include "account_model.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,7 @@
 #include "storage_vault.h"
 
 enum { PREPARED_CAPACITY = 1024, SETUP_PAYLOAD_CAPACITY = 128 };
-typedef enum { TRANSFER_NONE, TRANSFER_LOGIN, TRANSFER_PREPARED } transfer_kind_t;
+typedef enum { TRANSFER_NONE, TRANSFER_LOGIN, TRANSFER_PREPARED, TRANSFER_EDIT, TRANSFER_RECORDS } transfer_kind_t;
 typedef struct {
     uint8_t *data;
     size_t length;
@@ -38,7 +39,6 @@ typedef struct {
 
 typedef struct {
     collection_result_t status;
-    unsigned count;
     uint64_t delay;
     uint8_t dek[VAULT_KEY_BYTES];
     uint8_t recovery[VAULT_KEY_BYTES];
@@ -56,7 +56,10 @@ static bool read_pending;
 static uint8_t session_dek[VAULT_KEY_BYTES];
 static uint8_t recovery_key[VAULT_KEY_BYTES];
 static uint8_t recovery_id[VAULT_ID_BYTES];
-static unsigned accounts;
+static collection_records_t *records;
+static totp_account_t draft;
+static size_t draft_index = SIZE_MAX;
+static bool draft_valid;
 static collection_result_t last_result;
 static uint64_t observed_card_epoch;
 
@@ -100,6 +103,37 @@ static transfer_t take_transfer(const app_work_job_t *job, transfer_kind_t kind)
     return owned;
 }
 
+static bool publish_records(const app_work_job_t *job, collection_records_t *next)
+{
+    return next && put_transfer(job, TRANSFER_RECORDS, (uint8_t *)next, collection_records_size(next->count));
+}
+
+static collection_records_t *take_records(const app_work_result_t *work)
+{
+    collection_records_t *next = NULL;
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    if (transfer.kind == TRANSFER_RECORDS && transfer.card_epoch == work->card_epoch &&
+        transfer.session_epoch == work->session_epoch) {
+        next = (collection_records_t *)transfer.data;
+        transfer = (transfer_t){0};
+    }
+    xSemaphoreGive(transfer_mutex);
+    return next;
+}
+
+static bool put_edit(collection_records_t *next)
+{
+    app_epoch_t epoch = app_controller_session()->epoch;
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    bool ok = !transfer.data;
+    if (ok) transfer = (transfer_t){
+        .data = (uint8_t *)next, .length = collection_records_size(next->count),
+        .kind = TRANSFER_EDIT, .card_epoch = epoch.card, .session_epoch = epoch.session,
+    };
+    xSemaphoreGive(transfer_mutex);
+    return ok;
+}
+
 bool collection_init(void)
 {
     transfer_mutex = xSemaphoreCreateMutex();
@@ -111,13 +145,19 @@ bool collection_init(void)
 void collection_cleanup(app_effects_t effects, void *context)
 {
     (void)context;
+    if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
+        totp_account_clear(&draft);
+        draft_valid = false;
+        draft_index = SIZE_MAX;
+    }
     if (effects & APP_EFFECT_CLEAR_SESSION) {
         read_pending = false;
         clear_transfer();
         vault_crypto_clear(session_dek, sizeof(session_dek));
         vault_crypto_clear(recovery_key, sizeof(recovery_key));
         vault_crypto_clear(recovery_id, sizeof(recovery_id));
-        accounts = 0;
+        collection_records_free(records);
+        records = NULL;
     }
 }
 
@@ -126,7 +166,64 @@ bool collection_retry_available(void) { return retry_ready; }
 bool collection_test_mode(void) { return identity.test_mode; }
 bool collection_read_pending(void) { return read_pending; }
 collection_result_t collection_last_result(void) { return last_result; }
-unsigned collection_account_count(void) { return accounts; }
+unsigned collection_account_count(void)
+{
+    return app_controller_session()->authenticated && records ? (unsigned)records->count : 0;
+}
+
+static bool records_available(void)
+{
+    const app_session_t *session = app_controller_session();
+    return records && session->authenticated && session->media == APP_MEDIA_REGISTERED;
+}
+
+bool collection_name(char out[TOTP_FIELD_MAX + 1])
+{
+    if (!out) return false;
+    vault_crypto_clear(out, TOTP_FIELD_MAX + 1);
+    if (!records_available()) return false;
+    memcpy(out, records->name, sizeof(records->name));
+    return true;
+}
+
+static void public_view(const totp_account_t *account, collection_account_view_t *view)
+{
+    memcpy(view->issuer, account->issuer, sizeof(view->issuer));
+    memcpy(view->account, account->account, sizeof(view->account));
+    view->algorithm = account->algorithm;
+    view->digits = account->digits;
+    view->period = account->period;
+}
+
+bool collection_account_view(size_t index, collection_account_view_t *view)
+{
+    if (!view) return false;
+    vault_crypto_clear(view, sizeof(*view));
+    if (!records_available() || index >= records->count) return false;
+    public_view(&records->items[index].account, view);
+    return true;
+}
+
+bool collection_draft_view(collection_account_view_t *view)
+{
+    if (!view) return false;
+    vault_crypto_clear(view, sizeof(*view));
+    if (!records_available() || !draft_valid) return false;
+    public_view(&draft, view);
+    return true;
+}
+
+totp_result_t collection_account_code(size_t index, int64_t utc, totp_cache_t *cache, totp_display_t *display)
+{
+    if (!records_available() || index >= records->count) {
+        totp_cache_clear(cache);
+        totp_display_clear(display);
+        return TOTP_ACCESS_DENIED;
+    }
+    const app_session_t *session = app_controller_session();
+    return totp_refresh(session, session->epoch, &records->items[index].account,
+                        records->generation, utc, cache, display);
+}
 
 static collection_result_t storage_result(vault_repo_result_t result)
 {
@@ -134,6 +231,7 @@ static collection_result_t storage_result(vault_repo_result_t result)
     case VAULT_REPO_OK: return COLLECTION_RESULT_OK;
     case VAULT_REPO_FULL: return COLLECTION_RESULT_FULL;
     case VAULT_REPO_READ_ONLY: return COLLECTION_RESULT_READ_ONLY;
+    case VAULT_REPO_CAPACITY: return COLLECTION_RESULT_CAPACITY;
     case VAULT_REPO_INVALID: return COLLECTION_RESULT_CORRUPT;
     default: return COLLECTION_RESULT_STORAGE;
     }
@@ -261,11 +359,13 @@ static void unlock_worker(const app_work_job_t *job, app_work_result_t *out)
     checked = vault_open(file.data, file.length, &access, reply.dek, plain, plain_length, &info);
     if (!app_workers_job_is_current(job)) goto done;
     if (checked == VAULT_OK) {
-        size_t count;
-        if (vault_payload_summary(plain, info.payload_length, &count) == VAULT_OK && pin_retry_success(info.id)) {
-            reply.count = (unsigned)count;
+        collection_records_t *decoded = collection_records_decode(plain, info.payload_length, &info,
+            file.data + file.length - VAULT_MANIFEST_BYTES);
+        if (decoded && pin_retry_success(info.id) && publish_records(job, decoded)) {
+            decoded = NULL;
             reply.status = COLLECTION_RESULT_OK;
         }
+        collection_records_free(decoded);
     } else if (checked == VAULT_AUTH_FAILED) {
         // vault_open clears info on failure, so recover the public lookup ID.
         if (vault_inspect(file.data, file.length, &info) == VAULT_OK && pin_retry_wait(info.id, &reply.delay))
@@ -301,8 +401,20 @@ static void save_worker(const app_work_job_t *job, app_work_result_t *out)
         vault_repository_t repo;
         vault_repo_result_t result = storage_vault_begin(&binding, job, request.attachment, &repo);
         if (result == VAULT_REPO_OK) {
-            vault_repo_workspace_t workspace = {scratch, PREPARED_CAPACITY, plain, sizeof(plain)};
-            result = vault_repo_save(&repo, &workspace, request.dek, candidate.data, candidate.length, NULL);
+            vault_info_t info;
+            collection_records_t *decoded = NULL;
+            if (vault_open_dek(candidate.data, candidate.length, request.dek, plain, sizeof(plain), &info) == VAULT_OK)
+                decoded = collection_records_decode(plain, info.payload_length, &info,
+                    candidate.data + candidate.length - VAULT_MANIFEST_BYTES);
+            if (decoded) {
+                vault_repo_workspace_t workspace = {scratch, PREPARED_CAPACITY, plain, sizeof(plain)};
+                result = vault_repo_save(&repo, &workspace, request.dek, candidate.data, candidate.length, NULL);
+                if (result == VAULT_REPO_OK) {
+                    if (publish_records(job, decoded)) decoded = NULL;
+                    else result = VAULT_REPO_CANCELLED;
+                }
+            } else result = VAULT_REPO_CAPACITY;
+            collection_records_free(decoded);
             storage_vault_end(&binding);
         }
         reply.status = storage_result(result);
@@ -314,11 +426,156 @@ static void save_worker(const app_work_job_t *job, app_work_result_t *out)
     send_reply(out, &reply);
 }
 
+static void edit_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
+    if (job->size != sizeof(save_request_t)) {
+        send_reply(out, &reply);
+        return;
+    }
+    save_request_t request;
+    memcpy(&request, job->bytes, sizeof(request));
+    transfer_t pending = take_transfer(job, TRANSFER_EDIT);
+    collection_records_t *next = (collection_records_t *)pending.data;
+    uint8_t *old_file = NULL, *candidate = NULL, *plain = NULL;
+    size_t plain_capacity = 0, candidate_capacity = 0;
+    storage_vault_binding_t binding;
+    vault_repository_t repo;
+    vault_repo_result_t result = VAULT_REPO_CAPACITY;
+    if (!next) goto done;
+    result = storage_vault_begin(&binding, job, request.attachment, &repo);
+    if (result != VAULT_REPO_OK) goto done;
+    old_file = heap_caps_malloc(VAULT_MAX_FILE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (old_file) {
+        size_t old_length;
+        result = repo.read(repo.context, VAULT_FILE_CURRENT, old_file, VAULT_MAX_FILE, &old_length);
+        vault_info_t info;
+        if (result == VAULT_REPO_OK) {
+            if (vault_inspect(old_file, old_length, &info) != VAULT_OK ||
+                !vault_manifest_equal(old_file + old_length - VAULT_MANIFEST_BYTES, next->manifest))
+                result = VAULT_REPO_CONFLICT;
+        }
+        if (result == VAULT_REPO_OK) {
+            // Workspace must also fit the previous payload during readback.
+            size_t max_payload = 4 + TOTP_FIELD_MAX + next->count * (22 + 2 * TOTP_FIELD_MAX + TOTP_SECRET_MAX);
+            plain_capacity = max_payload > info.payload_length ? max_payload : info.payload_length;
+            candidate_capacity = VAULT_HEADER_BYTES + VAULT_MAX_SLOTS * VAULT_SLOT_BYTES + 64 + max_payload;
+            plain = malloc(plain_capacity);
+            candidate = malloc(candidate_capacity);
+            result = VAULT_REPO_CAPACITY;
+            if (plain && candidate && app_workers_job_is_current(job)) {
+                size_t payload_length, candidate_length;
+                if (vault_payload_encode(next->name, next->items, next->count, plain, plain_capacity,
+                                         &payload_length) == VAULT_OK &&
+                    vault_set_payload(vault_esp_random, NULL, old_file, old_length, request.dek, plain,
+                                      payload_length, candidate, candidate_capacity, &candidate_length) == VAULT_OK) {
+                    vault_repo_workspace_t workspace = {old_file, VAULT_MAX_FILE, plain, plain_capacity};
+                    result = vault_repo_save(&repo, &workspace, request.dek, candidate, candidate_length, next->manifest);
+                    if (result == VAULT_REPO_OK) {
+                        next->generation = info.generation + 1;
+                        memcpy(next->manifest, candidate + candidate_length - VAULT_MANIFEST_BYTES,
+                               sizeof(next->manifest));
+                        if (publish_records(job, next)) next = NULL;
+                        else result = VAULT_REPO_CANCELLED;
+                    }
+                } else result = VAULT_REPO_INVALID;
+            }
+        }
+    } else result = VAULT_REPO_CAPACITY;
+    storage_vault_end(&binding);
+done:
+    reply.status = storage_result(result);
+    release_data(old_file, old_file ? VAULT_MAX_FILE : 0);
+    release_data(candidate, candidate_capacity);
+    release_data(plain, plain_capacity);
+    collection_records_free(next);
+    vault_crypto_clear(&request, sizeof(request));
+    send_reply(out, &reply);
+}
+
 static void dispatch_work(app_event_kind_t event, app_effects_t effect,
                           app_work_handler_t handler, const void *input, size_t size)
 {
     app_controller_work_t work = {.effect = effect, .handler = handler, .input = input, .input_size = size};
     app_controller_dispatch((app_event_t){.kind = event}, &work);
+}
+
+static collection_result_t account_result(account_change_result_t result)
+{
+    switch (result) {
+    case ACCOUNT_CHANGE_OK: return COLLECTION_RESULT_OK;
+    case ACCOUNT_CHANGE_DUPLICATE: return COLLECTION_RESULT_DUPLICATE;
+    case ACCOUNT_CHANGE_CAPACITY: return COLLECTION_RESULT_CAPACITY;
+    default: return COLLECTION_RESULT_INVALID_ACCOUNT;
+    }
+}
+
+bool collection_account_prepare(size_t index, totp_text_t issuer, totp_text_t account,
+    totp_text_t secret, bool replace_secret, totp_algorithm_t algorithm, unsigned digits, unsigned period)
+{
+    app_state_t state = app_controller_session()->state;
+    if (!records_available() || (index == SIZE_MAX && state != APP_STATE_MANUAL_ACCOUNT) ||
+        (index != SIZE_MAX && state != APP_STATE_EDIT_ACCOUNT)) return false;
+    draft_valid = false;
+    account_change_result_t result = collection_account_parse(records, index, issuer, account, secret,
+        replace_secret, algorithm, digits, period, &draft);
+    last_result = account_result(result);
+    if (result != ACCOUNT_CHANGE_OK) return false;
+    draft_index = index;
+    draft_valid = true;
+    app_controller_dispatch((app_event_t){.kind = APP_EVENT_ACCOUNT_MANUAL_ACCEPTED}, NULL);
+    return app_controller_session()->state == APP_STATE_CONFIRM_ACCOUNT;
+}
+
+static bool save_change(size_t index, bool remove)
+{
+    if (!records_available()) return false;
+    storage_sd_snapshot_t card = storage_sd_snapshot();
+    if (card.state != STORAGE_SD_READY || card.error != ESP_OK || !card.attachment || card.read_only) {
+        last_result = card.read_only ? COLLECTION_RESULT_READ_ONLY : COLLECTION_RESULT_STORAGE;
+        return false;
+    }
+    if (card.busy) {
+        last_result = COLLECTION_RESULT_BUSY;
+        return false;
+    }
+    uint8_t id[VAULT_ID_BYTES] = {0};
+    if (index == SIZE_MAX && vault_random(vault_esp_random, NULL, id, sizeof(id)) != VAULT_CRYPTO_OK) {
+        last_result = COLLECTION_RESULT_ROOT;
+        return false;
+    }
+    collection_records_t *next;
+    account_change_result_t changed = collection_records_change(records, index, &draft, id, remove, &next);
+    last_result = account_result(changed);
+    if (changed != ACCOUNT_CHANGE_OK) return false;
+    if (!put_edit(next)) {
+        collection_records_free(next);
+        last_result = COLLECTION_RESULT_BUSY;
+        return false;
+    }
+    save_request_t request = {.attachment = card.attachment};
+    memcpy(request.dek, session_dek, sizeof(request.dek));
+    last_result = COLLECTION_RESULT_NONE;
+    dispatch_work(APP_EVENT_ACCOUNT_SAVE_CONFIRMED, APP_EFFECT_SAVE, edit_worker, &request, sizeof(request));
+    vault_crypto_clear(&request, sizeof(request));
+    if (app_controller_session()->state != APP_STATE_SAVING) {
+        clear_transfer();
+        return false;
+    }
+    totp_account_clear(&draft);
+    draft_valid = false;
+    return true;
+}
+
+bool collection_account_save(void)
+{
+    return app_controller_session()->state == APP_STATE_CONFIRM_ACCOUNT && draft_valid &&
+           save_change(draft_index, false);
+}
+
+bool collection_account_delete(size_t index)
+{
+    return app_controller_session()->state == APP_STATE_CONFIRM_DELETE && save_change(index, true);
 }
 
 bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name)
@@ -430,6 +687,14 @@ void collection_update(void)
     if (!app_controller_poll(lane, &work)) return;
     reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
     if (work.size == sizeof(reply)) memcpy(&reply, work.bytes, sizeof(reply));
+    if (reply.status == COLLECTION_RESULT_OK &&
+        (state == APP_STATE_UNLOCKING || state == APP_STATE_SAVING)) {
+        collection_records_t *next = take_records(&work);
+        if (next) {
+            collection_records_free(records);
+            records = next;
+        } else reply.status = COLLECTION_RESULT_STORAGE;
+    }
     last_result = reply.status;
     app_event_kind_t event = APP_EVENT_STORAGE_FAILED;
     if (state == APP_STATE_PREPARING_COLLECTION) {
@@ -438,13 +703,13 @@ void collection_update(void)
             memcpy(session_dek, reply.dek, sizeof(session_dek));
             memcpy(recovery_key, reply.recovery, sizeof(recovery_key));
             memcpy(recovery_id, reply.id, sizeof(recovery_id));
-            accounts = 0;
+
         }
     } else if (state == APP_STATE_SAVING) {
         event = reply.status == COLLECTION_RESULT_OK ? APP_EVENT_SAVE_VERIFIED : APP_EVENT_SAVE_FAILED;
     } else if (reply.status == COLLECTION_RESULT_OK) {
         memcpy(session_dek, reply.dek, sizeof(session_dek));
-        accounts = reply.count;
+
         event = APP_EVENT_UNLOCK_VERIFIED;
     } else if (reply.status == COLLECTION_RESULT_WRONG_PIN || reply.status == COLLECTION_RESULT_RETRY) {
         event = APP_EVENT_UNLOCK_WRONG_PIN;

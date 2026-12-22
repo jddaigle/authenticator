@@ -4,7 +4,8 @@ The device still boots into the hardware diagnostics. The application controller
 runs on the main task alongside LVGL and owns a card, session and view epoch.
 The session reducer is independent of ESP-IDF and LVGL. It takes typed events
 and monotonic time, validates transition preconditions, and returns effects to
-the controller. Card classification, collection setup and vault authentication now supply worker events. Camera scanning and the remaining production screens are future work.
+the controller. Card classification, collection setup and vault authentication now supply worker events. The account list, manual provisioning, editing and deletion now use authenticated
+snapshots and verified saves. Camera scanning and recovery screens are future work.
 
 | Boundary | Owns |
 | --- | --- |
@@ -47,7 +48,9 @@ separate application state. An RTC correction cannot grant authentication or
 change a retry or inactivity deadline. Code display requires an authenticated
 session, a current card and trusted time.
 
-The reducer stores state and counters only. The collection coordinator and storage adapters own their sensitive buffers. A bounded worker transfer slot moves encrypted snapshots between storage and KDF workers, keyed by card and session epochs. The main task retains the authenticated DEK and account count. Register a main-task cleanup handler
+The reducer stores state and counters only. The collection coordinator and storage adapters own their sensitive buffers. A bounded worker transfer slot moves encrypted snapshots between storage and KDF workers, keyed by card and session epochs. The main task retains the authenticated DEK and account model. A separate candidate
+model replaces it only after verified storage commit. Visible rows own bounded
+TOTP caches, which clear on lock and invalid time. Register a main-task cleanup handler
 for the controller's clear-input and clear-session effects. Workers separately
 clear their bounded request and result copies after use or cancellation.
 Callers must clear buffers they retain after polling a result. The diagnostic

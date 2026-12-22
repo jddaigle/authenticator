@@ -91,15 +91,17 @@ payload and account schema. The PIN guess is charged to persistent retry
 state before KDF starts. A wrong PIN and an unauthenticated damaged slot
 remain indistinguishable. Once the slot unwraps successfully, manifest or
 payload integrity failure is reported as a damaged vault. A successful
-login retains the DEK and account count for later account operations. The
-plaintext payload scratch is cleared. No codes are generated here.
+login transfers the authenticated account model and DEK to the session. The
+plaintext payload scratch is cleared. The [account list](accounts.md) uses
+the TOTP engine only while the session and RTC are valid.
 
 The existing storage monitor continues health checks while the KDF lane
 runs. The worker transfer is cleared on cancellation, lock and removal,
 or released by its owning worker if already taken. Epoch checks discard
 stale results. A 30-second inactivity timeout and the **Lock** button clear
-the authenticated session. The untrusted RTC state keeps code display
-disabled until the separate clock-trust work is integrated.
+the authenticated session. An invalid RTC keeps code display disabled. The account list uses the
+existing RTC validity check and manual UTC setting; advanced clock-trust
+work remains deferred.
 
 ## Retry policy
 

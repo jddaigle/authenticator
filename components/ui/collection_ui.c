@@ -1,4 +1,6 @@
 #include "collection_ui.h"
+#include "account_ui.h"
+#include "board_status.h"
 #include "collection.h"
 #include "storage.h"
 #include "esp_timer.h"
@@ -17,6 +19,8 @@ static uint8_t pin[VAULT_PIN_BYTES], first_pin[VAULT_PIN_BYTES];
 static unsigned pin_count;
 static char setup_name[TOTP_FIELD_MAX + 1] = "Personal";
 static char recovery_text[COLLECTION_GROUPED_CHARS + 1];
+static int64_t sampled_utc = -1;
+static uint64_t next_clock_sample;
 static uint8_t qr_pixels[LV_CANVAS_BUF_SIZE_INDEXED_1BIT(QR_PIXELS, QR_PIXELS)];
 
 static void dispatch(app_event_kind_t kind)
@@ -77,6 +81,7 @@ static void clear_name_input(void)
 
 void collection_ui_clear(app_effects_t effects)
 {
+    account_ui_clear(effects);
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
         clear_pin();
         vault_crypto_clear(first_pin, sizeof(first_pin));
@@ -143,6 +148,8 @@ static const char *result_text(void)
     case COLLECTION_RESULT_ROOT: return "Cryptographic device key unavailable.";
     case COLLECTION_RESULT_FULL: return "MicroSD full.";
     case COLLECTION_RESULT_READ_ONLY: return "MicroSD is read-only.";
+    case COLLECTION_RESULT_CAPACITY: return "Collection or memory capacity reached.";
+    case COLLECTION_RESULT_INVALID_ACCOUNT: return "Account data could not be saved.";
     case COLLECTION_RESULT_STORAGE: return "Storage operation failed.";
     case COLLECTION_RESULT_WRONG_PIN: return "PIN or vault authentication failed.";
     case COLLECTION_RESULT_CORRUPT: return "Vault is malformed.";
@@ -341,6 +348,7 @@ static void render(void)
     app_state_t state = app_controller_session()->state;
     clear_name_input();
     clear_recovery();
+    account_ui_before_render();
     lv_obj_clean(screen);
     mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
@@ -405,11 +413,11 @@ static void render(void)
         break;
     case APP_STATE_UNLOCKED:
     case APP_STATE_CLOCK_INVALID:
-        label(screen, "Collection unlocked");
-        status = label(screen, "");
-        lv_label_set_text_fmt(status, "%u accounts", collection_account_count());
-        if (state == APP_STATE_CLOCK_INVALID) label(screen, "UTC time is untrusted.");
-        button(screen, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
+    case APP_STATE_MANUAL_ACCOUNT:
+    case APP_STATE_EDIT_ACCOUNT:
+    case APP_STATE_CONFIRM_ACCOUNT:
+    case APP_STATE_CONFIRM_DELETE:
+        account_ui_render(screen, state);
         break;
     case APP_STATE_RECOVERY_REQUIRED:
         label(screen, "This device is not registered for the collection. Recovery key required.");
@@ -451,21 +459,44 @@ void collection_ui_show(void)
 {
     if (!screen) return;
     redraw = true;
+    next_clock_sample = 0;
+    sampled_utc = -1;
     lv_scr_load(screen);
     collection_ui_update();
+}
+
+void collection_ui_redraw(void)
+{
+    redraw = true;
+}
+
+static bool sample_clock(void)
+{
+    uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
+    if (now < next_clock_sample) return false;
+    next_clock_sample = now + 250;
+    time_t utc;
+    bool valid = board_rtc_read(&utc) == BOARD_RTC_RUNNING;
+    sampled_utc = valid ? (int64_t)utc : -1;
+    if (valid != app_controller_session()->clock_trusted)
+        app_controller_dispatch((app_event_t){.kind = valid ? APP_EVENT_CLOCK_VALID : APP_EVENT_CLOCK_INVALID}, NULL);
+    return true;
 }
 
 void collection_ui_update(void)
 {
     if (!screen || lv_scr_act() != screen) return;
+    bool sampled = sample_clock();
     const app_session_t *session = app_controller_session();
-    if (redraw || drawn_state != session->state || drawn_pending != collection_read_pending()) render();
+    bool render_needed = redraw || drawn_state != session->state || drawn_pending != collection_read_pending();
+    if (render_needed) render();
     if (drawn_result != collection_last_result()) {
         drawn_result = collection_last_result();
         if (status && (session->state == APP_STATE_CONFIRM_PIN || session->state == APP_STATE_LOCKED ||
             session->state == APP_STATE_WRONG_PIN || session->state == APP_STATE_SHOW_RECOVERY_ONCE))
             lv_label_set_text(status, result_text());
     }
+    if (sampled || render_needed) account_ui_update(sampled_utc);
     if (session->state == APP_STATE_RETRY_DELAY && status) {
         uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
         uint64_t elapsed = now >= session->retry_since_ms ? now - session->retry_since_ms : 0;

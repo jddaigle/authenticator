@@ -222,18 +222,26 @@ static vault_result_t verify_payload(const uint8_t *file, size_t length,
     return result;
 }
 
-vault_result_t vault_verify(const uint8_t *file, size_t length,
-    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *scratch, size_t capacity,
-    vault_info_t *info)
+vault_result_t vault_open_dek(const uint8_t *file, size_t length,
+    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *payload, size_t capacity, vault_info_t *info)
 {
-    if (!dek || !scratch || !info || capacity > VAULT_MAX_FILE) return VAULT_INVALID;
+    if (!dek || !payload || !info || capacity > VAULT_MAX_FILE) return VAULT_INVALID;
     memset(info, 0, sizeof(*info));
     vault_info_t parsed;
     vault_result_t result = vault_inspect(file, length, &parsed);
     if (result == VAULT_OK && parsed.payload_length > capacity) result = VAULT_CAPACITY;
-    if (result == VAULT_OK) result = verify_payload(file, length, dek, scratch, &parsed);
-    vault_crypto_clear(scratch, capacity);
+    if (result == VAULT_OK) result = verify_payload(file, length, dek, payload, &parsed);
     if (result == VAULT_OK) *info = parsed;
+    else vault_crypto_clear(payload, capacity);
+    return result;
+}
+
+vault_result_t vault_verify(const uint8_t *file, size_t length,
+    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *scratch, size_t capacity,
+    vault_info_t *info)
+{
+    vault_result_t result = vault_open_dek(file, length, dek, scratch, capacity, info);
+    if (scratch && capacity <= VAULT_MAX_FILE) vault_crypto_clear(scratch, capacity);
     return result;
 }
 

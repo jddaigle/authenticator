@@ -83,6 +83,11 @@ vault_result_t vault_create(vault_random_fn rng, void *context,
 vault_result_t vault_open(const uint8_t *file, size_t length, const vault_access_t *access,
     uint8_t dek[VAULT_KEY_BYTES], uint8_t *payload, size_t capacity, vault_info_t *info);
 
+// Open a snapshot using an already authenticated session DEK. Returns only
+// authenticated, schema-validated plaintext. Caller clears it on completion.
+vault_result_t vault_open_dek(const uint8_t *file, size_t length,
+    const uint8_t dek[VAULT_KEY_BYTES], uint8_t *payload, size_t capacity, vault_info_t *info);
+
 // Authenticate a snapshot using an already unlocked DEK. The scratch plaintext
 // is cleared before returning, even on success. No records are returned.
 vault_result_t vault_verify(const uint8_t *file, size_t length,
