@@ -8,13 +8,27 @@
 #include <stdio.h>
 #include <string.h>
 
-enum { PAGE_ROWS = 6, SECRET_CHARS = (TOTP_SECRET_MAX * 8 + 4) / 5 };
+enum {
+    ACCOUNT_COLUMNS = 2,
+    ACCOUNT_CARD_WIDTH = 225,
+    ACCOUNT_CARD_HEIGHT = 96,
+    ACCOUNT_GAP = 6,
+    ACCOUNT_ROW_HEIGHT = ACCOUNT_CARD_HEIGHT + ACCOUNT_GAP,
+    VISIBLE_CARDS = 8,
+    SECRET_CHARS = (TOTP_SECRET_MAX * 8 + 4) / 5,
+};
+
+_Static_assert(((VAULT_MAX_ACCOUNTS + ACCOUNT_COLUMNS - 1) / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT < LV_COORD_MAX,
+               "Enable large LVGL coordinates for the full account list");
 
 typedef struct {
     size_t index;
     collection_account_view_t view;
     char code[TOTP_CODE_MAX + 1];
     char countdown[24];
+    lv_obj_t *card;
+    lv_obj_t *issuer_label;
+    lv_obj_t *account_label;
     lv_obj_t *code_label;
     lv_obj_t *count_label;
     totp_cache_t cache;
@@ -30,13 +44,50 @@ typedef struct {
 } account_form_t;
 
 static account_form_t form;
-static account_row_t rows[PAGE_ROWS];
-static unsigned row_count, page;
+static account_row_t rows[VISIBLE_CARDS];
+static unsigned row_count;
+static lv_obj_t *account_scroll;
+static lv_coord_t scroll_position;
+static int64_t displayed_utc = -1;
 static bool scan_qvga;
 static char name[TOTP_FIELD_MAX + 1];
 static collection_account_view_t confirmation;
 static lv_obj_t *parent_screen, *issuer_input, *account_input, *period_input, *keyboard;
 static lv_obj_t *algorithm_input, *digits_input, *status, *secret_count;
+
+// Small monochrome toolbar icons using LVGL's alpha-only image format.
+static const uint8_t lock_icon_bits[] = {
+    0x07, 0xe0, 0x0c, 0x30, 0x18, 0x18, 0x18, 0x18,
+    0x18, 0x18, 0x18, 0x18, 0x3f, 0xfc, 0x3f, 0xfc,
+    0x3e, 0x7c, 0x3e, 0x7c, 0x3f, 0x7c, 0x3f, 0x7c,
+    0x3f, 0xfc, 0x3f, 0xfc, 0x1f, 0xf8, 0x00, 0x00,
+};
+static const uint8_t qr_icon_bits[] = {
+    0xfe, 0x7f, 0x82, 0x41, 0xba, 0x5d, 0xba, 0x5d,
+    0xba, 0x5d, 0x82, 0x41, 0xfe, 0x7f, 0x00, 0x00,
+    0x00, 0x00, 0xfe, 0x65, 0x82, 0x4c, 0xba, 0x11,
+    0xba, 0x6a, 0xba, 0x2b, 0x82, 0x44, 0xfe, 0x6b,
+};
+static const lv_img_dsc_t lock_icon = {
+    .header = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = 16, .h = 16},
+    .data_size = sizeof(lock_icon_bits), .data = lock_icon_bits,
+};
+static const lv_img_dsc_t qr_icon = {
+    .header = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = 16, .h = 16},
+    .data_size = sizeof(qr_icon_bits), .data = qr_icon_bits,
+};
+
+static void button_icon(lv_obj_t *button, const lv_img_dsc_t *source, lv_color_t color)
+{
+    lv_obj_t *caption = lv_obj_get_child(button, 0);
+    lv_obj_align(caption, LV_ALIGN_CENTER, 10, 0);
+    lv_obj_t *icon = lv_img_create(button);
+    lv_img_set_src(icon, source);
+    lv_obj_set_style_img_recolor(icon, color, 0);
+    lv_obj_set_style_img_recolor_opa(icon, LV_OPA_COVER, 0);
+    lv_obj_align_to(icon, caption, LV_ALIGN_OUT_LEFT_MID, -5, 0);
+    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+}
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, bool use_static)
 {
@@ -94,6 +145,8 @@ void account_ui_before_render(void)
     wipe_textarea(period_input);
     vault_crypto_clear(rows, sizeof(rows));
     row_count = 0;
+    account_scroll = NULL;
+    displayed_utc = -1;
     issuer_input = account_input = period_input = keyboard = NULL;
     algorithm_input = digits_input = status = secret_count = NULL;
     parent_screen = NULL;
@@ -114,7 +167,8 @@ void account_ui_clear(app_effects_t effects)
         wipe_textarea(period_input);
     }
     if (effects & APP_EFFECT_CLEAR_SESSION) {
-        page = 0;
+        scroll_position = 0;
+        displayed_utc = -1;
         clear_display();
     }
 }
@@ -122,7 +176,7 @@ void account_ui_clear(app_effects_t effects)
 static const char *error_text(void)
 {
     switch (collection_last_result()) {
-    case COLLECTION_RESULT_DUPLICATE: return "An account with this issuer and name already exists.";
+    case COLLECTION_RESULT_DUPLICATE: return "Account already exists.";
     case COLLECTION_RESULT_INVALID_ACCOUNT: return "Check the account name, Base32 secret and period.";
     case COLLECTION_RESULT_CAPACITY: return "Collection or memory capacity reached.";
     case COLLECTION_RESULT_BUSY: return "Worker busy. Try again.";
@@ -132,18 +186,6 @@ static const char *error_text(void)
     case COLLECTION_RESULT_ROOT: return "Random source unavailable.";
     default: return "Account operation failed.";
     }
-}
-
-static void add_clicked(lv_event_t *event)
-{
-    (void)event;
-    dispatch(APP_EVENT_START_ACCOUNT_MANUAL);
-    if (app_controller_session()->state != APP_STATE_MANUAL_ACCOUNT) return;
-    form.index = SIZE_MAX;
-    form.fields.algorithm = TOTP_SHA1;
-    form.fields.digits = 6;
-    form.fields.period = 30;
-    form.replace_secret = true;
 }
 
 static void scan_clicked(lv_event_t *event)
@@ -164,82 +206,108 @@ static void scan_clicked(lv_event_t *event)
     }
 }
 
-static void edit_clicked(lv_event_t *event)
+static void account_card_clicked(lv_event_t *event)
 {
-    size_t index = (size_t)(uintptr_t)lv_event_get_user_data(event);
+    account_row_t *row = lv_event_get_user_data(event);
+    if (row->index == SIZE_MAX) return;
     vault_crypto_clear(&form, sizeof(form));
-    if (!collection_account_view(index, &form.fields)) return;
-    form.index = index;
+    if (!collection_account_view(row->index, &form.fields)) return;
+    form.index = row->index;
     dispatch(APP_EVENT_OPEN_ACCOUNT_EDIT);
 }
 
-static void page_clicked(lv_event_t *event)
-{
-    if ((uintptr_t)lv_event_get_user_data(event)) page++;
-    else if (page) page--;
-    collection_ui_redraw();
-}
-
-static void account_list(void)
+static void update_visible_accounts(void)
 {
     unsigned count = collection_account_count();
-    if (collection_name(name)) label(parent_screen, name, true);
+    lv_coord_t offset = lv_obj_get_scroll_y(account_scroll);
+    scroll_position = offset > 0 ? offset : 0;
+    unsigned first = (unsigned)(scroll_position / ACCOUNT_ROW_HEIGHT) * ACCOUNT_COLUMNS;
+    bool changed = false;
+    for (unsigned i = 0; i < row_count; i++) {
+        account_row_t *row = &rows[i];
+        size_t index = first + i < count ? first + i : SIZE_MAX;
+        if (row->index == index) continue;
+        changed = true;
+        totp_cache_clear(&row->cache);
+        vault_crypto_clear(&row->view, sizeof(row->view));
+        vault_crypto_clear(row->code, sizeof(row->code));
+        vault_crypto_clear(row->countdown, sizeof(row->countdown));
+        row->index = SIZE_MAX;
+        if (index == SIZE_MAX || !collection_account_view(index, &row->view)) {
+            lv_obj_add_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        row->index = index;
+        lv_obj_set_pos(row->card, (index % ACCOUNT_COLUMNS) * (ACCOUNT_CARD_WIDTH + ACCOUNT_GAP),
+                       (index / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT);
+        lv_label_set_text_static(row->issuer_label, row->view.issuer);
+        lv_label_set_text_static(row->account_label, row->view.account);
+        if (row->view.issuer[0]) lv_obj_clear_flag(row->issuer_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(row->issuer_label, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(row->card, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (changed) account_ui_update(displayed_utc);
+}
+
+static void account_scrolled(lv_event_t *event)
+{
+    if (account_scroll && lv_event_get_target(event) == account_scroll) update_visible_accounts();
+}
+
+static void account_list(lv_event_cb_t settings_clicked)
+{
+    unsigned count = collection_account_count();
     lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
-    lv_obj_t *add = ui_button(actions, "+ Add account", add_clicked, NULL);
-    lv_obj_set_width(add, LV_PCT(38));
-    ui_primary(add);
-    if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(add, LV_STATE_DISABLED);
-    lv_obj_t *scan = ui_button(actions, "Scan QR", scan_clicked, NULL);
-    lv_obj_set_width(scan, LV_PCT(33));
-    if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
+    lv_obj_t *settings = ui_button(actions, LV_SYMBOL_SETTINGS " Settings", settings_clicked, NULL);
+    lv_obj_set_width(settings, 138);
     lv_obj_t *lock = ui_button(actions, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
-    lv_obj_set_width(lock, LV_PCT(25));
+    lv_obj_set_width(lock, 118);
+    button_icon(lock, &lock_icon, lv_color_hex(0xF2F4F6));
+    lv_obj_t *scan = ui_button(actions, "Scan QR", scan_clicked, NULL);
+    lv_obj_set_width(scan, 188);
+    ui_primary(scan);
+    button_icon(scan, &qr_icon, lv_color_hex(0x101216));
+    if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
+    if (collection_name(name)) label(parent_screen, name, true);
     status = label(parent_screen, "", false);
     if (!app_controller_session()->clock_trusted)
         label(parent_screen, "UTC unavailable. Set UTC in System diagnostics.", false);
     if (!count) {
-        page = 0;
-        label(parent_screen, "No accounts. Add a TOTP account to get started.", false);
+        scroll_position = 0;
+        label(parent_screen, "No accounts. Scan a TOTP QR to get started.", false);
         return;
     }
-    unsigned pages = (count + PAGE_ROWS - 1) / PAGE_ROWS;
-    if (page >= pages) page = pages - 1;
-    if (pages > 1) {
-        char page_text[32];
-        snprintf(page_text, sizeof(page_text), "Accounts %u / %u", page + 1, pages);
-        label(parent_screen, page_text, false);
-        lv_obj_t *nav = lv_obj_create(parent_screen);
-        lv_obj_set_size(nav, LV_PCT(100), 46);
-        lv_obj_set_flex_flow(nav, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_all(nav, 0, 0);
-        lv_obj_set_style_border_width(nav, 0, 0);
-        lv_obj_set_style_bg_opa(nav, LV_OPA_TRANSP, 0);
-        lv_obj_clear_flag(nav, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_t *previous = ui_button(nav, "Previous", page_clicked, NULL);
-        lv_obj_set_width(previous, LV_PCT(47));
-        if (!page) lv_obj_add_state(previous, LV_STATE_DISABLED);
-        lv_obj_t *next = ui_button(nav, "Next", page_clicked, (void *)(uintptr_t)1);
-        lv_obj_set_width(next, LV_PCT(47));
-        if (page + 1 >= pages) lv_obj_add_state(next, LV_STATE_DISABLED);
-    }
-    lv_obj_t *cards = ui_flow(parent_screen, LV_FLEX_FLOW_ROW_WRAP, LV_PCT(100), LV_SIZE_CONTENT, 6);
-    for (unsigned i = page * PAGE_ROWS; i < count && row_count < PAGE_ROWS; i++) {
+    account_scroll = lv_obj_create(parent_screen);
+    lv_obj_remove_style_all(account_scroll);
+    lv_obj_set_size(account_scroll, LV_PCT(100), 0);
+    lv_obj_set_flex_grow(account_scroll, 1);
+    lv_obj_set_scroll_dir(account_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(account_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_t *cards = lv_obj_create(account_scroll);
+    lv_obj_remove_style_all(cards);
+    lv_obj_set_size(cards, LV_PCT(100),
+        ((count + ACCOUNT_COLUMNS - 1) / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT - ACCOUNT_GAP);
+    lv_obj_clear_flag(cards, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(cards, LV_OBJ_FLAG_SCROLL_CHAIN_VER);
+    for (unsigned i = 0; i < count && row_count < VISIBLE_CARDS; i++) {
         account_row_t *row = &rows[row_count];
-        if (!collection_account_view(i, &row->view)) break;
-        row->index = i;
+        row->index = SIZE_MAX;
         row_count++;
         lv_obj_t *card = lv_btn_create(cards);
-        lv_obj_set_size(card, LV_PCT(49), LV_SIZE_CONTENT);
+        row->card = card;
+        lv_obj_set_size(card, ACCOUNT_CARD_WIDTH, ACCOUNT_CARD_HEIGHT);
         lv_obj_set_style_bg_color(card, lv_color_hex(0x1D2127), 0);
-        lv_obj_set_style_pad_all(card, 8, 0);
+        lv_obj_set_style_pad_all(card, 6, 0);
         lv_obj_set_style_pad_row(card, 3, 0);
         lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-        lv_obj_add_event_cb(card, edit_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
-        if (row->view.issuer[0]) {
-            label(card, row->view.issuer, true);
-        }
-        label(card, row->view.account, true);
-        memcpy(row->code, "------", 7);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_event_cb(card, account_card_clicked, LV_EVENT_CLICKED, row);
+        row->issuer_label = label(card, row->view.issuer, true);
+        lv_obj_set_height(row->issuer_label, 18);
+        lv_label_set_long_mode(row->issuer_label, LV_LABEL_LONG_CLIP);
+        row->account_label = label(card, row->view.account, true);
+        lv_obj_set_height(row->account_label, 32);
         lv_obj_t *code_row = ui_flow(card, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 4);
         lv_obj_set_flex_align(code_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         row->code_label = label(code_row, row->code, true);
@@ -252,6 +320,10 @@ static void account_list(void)
         lv_obj_set_style_text_align(row->count_label, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_style_text_color(row->count_label, lv_color_hex(0xB5F52B), 0);
     }
+    lv_obj_update_layout(parent_screen);
+    lv_obj_scroll_to_y(account_scroll, scroll_position, LV_ANIM_OFF);
+    update_visible_accounts();
+    lv_obj_add_event_cb(account_scroll, account_scrolled, LV_EVENT_SCROLL, NULL);
 }
 
 static void keyboard_focus(lv_event_t *event)
@@ -381,7 +453,27 @@ static void review_clicked(lv_event_t *event)
         vault_crypto_clear(form.secret, sizeof(form.secret));
         form.secret_length = 0;
         collection_ui_redraw();
-    } else lv_label_set_text(status, error_text());
+    } else {
+        lv_label_set_text(status, error_text());
+        lv_obj_scroll_to_view(status, LV_ANIM_OFF);
+    }
+}
+
+static void duplicate_account(void)
+{
+    lv_obj_t *title = label(parent_screen, "Account already exists", false);
+#if LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
+#endif
+    lv_obj_set_style_text_color(title, lv_color_hex(0xFF827D), 0);
+    label(parent_screen, "This issuer and account name are already in your collection.", false);
+    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 52, 8);
+    lv_obj_t *retry = ui_button(actions, "Scan again", scan_clicked, (void *)(uintptr_t)scan_qvga);
+    lv_obj_set_size(retry, LV_PCT(48), 52);
+    ui_primary(retry);
+    lv_obj_t *back = ui_button(actions, "Back to accounts", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_set_size(back, LV_PCT(48), 52);
+    status = label(parent_screen, "", false);
 }
 
 static void account_editor(void)
@@ -393,8 +485,8 @@ static void account_editor(void)
     label(parent_screen, form.index == SIZE_MAX ? "Add TOTP account" : "Edit TOTP account", false);
     if (form.index == SIZE_MAX) {
         collection_result_t last = collection_last_result();
-        if (last == COLLECTION_RESULT_CAMERA || last == COLLECTION_RESULT_DUPLICATE ||
-            last == COLLECTION_RESULT_BUSY) label(parent_screen, error_text(), false);
+        if (last == COLLECTION_RESULT_CAMERA || last == COLLECTION_RESULT_BUSY)
+            label(parent_screen, error_text(), false);
         lv_obj_t *scan_options = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
         lv_obj_set_width(ui_button(scan_options, "Scan QR (VGA)", scan_clicked, NULL), LV_PCT(49));
         lv_obj_set_width(ui_button(scan_options, "Scan QR (QVGA)", scan_clicked, (void *)(uintptr_t)1), LV_PCT(49));
@@ -429,17 +521,33 @@ static void account_editor(void)
         lv_obj_t *count = label(parent_screen, "", false);
         lv_label_set_text_fmt(count, "%u secret characters entered", (unsigned)form.secret_length);
     }
+    bool editing = form.index != SIZE_MAX;
+    bool replacing = editing && form.replace_secret;
     lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
-    lv_obj_set_width(ui_button(actions, form.index == SIZE_MAX ? "Enter secret" : "Replace secret", secret_clicked, NULL), LV_PCT(32));
-    lv_obj_t *review = ui_button(actions, "Review account", review_clicked, NULL);
-    lv_obj_set_width(review, LV_PCT(33));
+    lv_obj_t *secret = ui_button(actions, !editing ? "Enter secret" : replacing ? "Edit secret" : "Replace secret", secret_clicked, NULL);
+    lv_obj_set_width(secret, 0);
+    lv_obj_set_flex_grow(secret, 1);
+    if (replacing) {
+        lv_obj_t *keep = ui_button(actions, "Keep secret", keep_secret_clicked, NULL);
+        lv_obj_set_width(keep, 0);
+        lv_obj_set_flex_grow(keep, 1);
+    }
+    lv_obj_t *review = ui_button(actions, replacing ? "Review" : "Review account", review_clicked, NULL);
+    lv_obj_set_width(review, 0);
+    lv_obj_set_flex_grow(review, 1);
     ui_primary(review);
-    lv_obj_set_width(ui_button(actions, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL), LV_PCT(31));
-    if (form.index != SIZE_MAX) {
-        lv_obj_t *edit_actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
-        if (form.replace_secret)
-            lv_obj_set_width(ui_button(edit_actions, "Keep existing secret", keep_secret_clicked, NULL), LV_PCT(49));
-        lv_obj_set_width(ui_button(edit_actions, "Delete account", event_clicked, (void *)(uintptr_t)APP_EVENT_CONFIRM_ACCOUNT_DELETE), LV_PCT(49));
+    lv_obj_t *cancel = ui_button(actions, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_set_width(cancel, 0);
+    lv_obj_set_flex_grow(cancel, 1);
+    if (editing) {
+        lv_obj_t *trash = ui_button(actions, LV_SYMBOL_TRASH, event_clicked,
+                                    (void *)(uintptr_t)APP_EVENT_CONFIRM_ACCOUNT_DELETE);
+        lv_obj_set_width(trash, 52);
+        lv_obj_set_style_text_color(lv_obj_get_child(trash, 0), lv_color_hex(0xFF827D), 0);
+        lv_obj_set_style_border_color(trash, lv_color_hex(0xFF827D), 0);
+#if LV_FONT_MONTSERRAT_20
+        lv_obj_set_style_text_font(lv_obj_get_child(trash, 0), &lv_font_montserrat_20, 0);
+#endif
     }
     status = label(parent_screen, "", false);
 
@@ -459,7 +567,7 @@ static void save_clicked(lv_event_t *event)
     size_t index = form.index;
     unsigned count = collection_account_count();
     if (collection_account_save()) {
-        if (index == SIZE_MAX) page = count / PAGE_ROWS;
+        if (index == SIZE_MAX) scroll_position = (count / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT;
         collection_ui_redraw();
     } else lv_label_set_text(status, error_text());
 }
@@ -503,20 +611,22 @@ static void confirm(bool removing)
     status = label(parent_screen, "", false);
 }
 
-void account_ui_render(lv_obj_t *parent, app_state_t state)
+void account_ui_render(lv_obj_t *parent, app_state_t state, bool duplicate_scan,
+                       lv_event_cb_t settings_clicked)
 {
     parent_screen = parent;
     switch (state) {
     case APP_STATE_UNLOCKED:
     case APP_STATE_CLOCK_INVALID:
-        account_list();
+        account_list(settings_clicked);
         break;
     case APP_STATE_SCAN_ACCOUNT:
         scan_ui_render(parent_screen, scan_qvga);
         break;
     case APP_STATE_MANUAL_ACCOUNT:
     case APP_STATE_EDIT_ACCOUNT:
-        account_editor();
+        if (duplicate_scan) duplicate_account();
+        else account_editor();
         break;
     case APP_STATE_CONFIRM_ACCOUNT:
         confirm(false);
@@ -530,8 +640,10 @@ void account_ui_render(lv_obj_t *parent, app_state_t state)
 
 void account_ui_update(int64_t utc)
 {
+    displayed_utc = utc;
     for (unsigned i = 0; i < row_count; i++) {
         account_row_t *row = &rows[i];
+        if (row->index == SIZE_MAX) continue;
         totp_display_t display;
         totp_result_t result = collection_account_code(row->index, utc, &row->cache, &display);
         const char *code = result == TOTP_OK ? display.code : "------";

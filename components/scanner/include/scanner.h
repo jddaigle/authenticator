@@ -2,18 +2,16 @@
 
 #include "app_workers.h"
 #include "totp.h"
-
-enum { SCANNER_PREVIEW_WIDTH = 240, SCANNER_PREVIEW_HEIGHT = 180,
-       SCANNER_PREVIEW_BYTES = SCANNER_PREVIEW_WIDTH * SCANNER_PREVIEW_HEIGHT };
+#include "scanner_image.h"
 
 typedef enum {
     SCANNER_STARTING,
-    SCANNER_SEARCHING,
+    SCANNER_READY,
+    SCANNER_ANALYZING,
+    SCANNER_NO_QR,
     SCANNER_UNREADABLE_QR,
     SCANNER_INVALID_QR,
     SCANNER_MULTIPLE_QR,
-    SCANNER_HOLD_STEADY,
-    SCANNER_UNAVAILABLE,
 } scanner_status_t;
 
 typedef enum {
@@ -23,18 +21,32 @@ typedef enum {
 } scanner_result_t;
 
 typedef struct {
+    int brightness;
+    int contrast;
+    int exposure;
+} scanner_image_controls_t;
+
+#define SCANNER_DEFAULT_IMAGE_CONTROLS { .brightness = -3, .contrast = 1, .exposure = -4 }
+
+typedef struct {
     scanner_status_t status;
     bool qvga;
     uint32_t sequence;
     unsigned frames;
     unsigned preview_fps_x10;
     unsigned decode_ms;
+    scanner_image_controls_t controls;
+    bool controls_error;
 } scanner_preview_t;
 
 bool scanner_init(void);
-// Worker only. Runs until a valid account appears twice, failure or epoch
-// invalidation. Returns a decoded account, never raw QR text.
+// Worker only. Streams previews and decodes one frame per capture request.
+// Stops on successful decoding, camera failure or epoch invalidation.
 scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, totp_account_t *account);
+// Main task only. Request one capture for the current, ready scan epoch.
+bool scanner_request_capture(app_epoch_t epoch);
+// Main task only. Queue the latest sensor settings for the current scan.
+bool scanner_set_image_controls(app_epoch_t epoch, scanner_image_controls_t controls);
 // Main task only. Preview is a bounded grayscale copy valid only for the
 // supplied scan epoch. Return false when no preview has been published.
 bool scanner_preview_copy(app_epoch_t epoch, uint32_t previous_sequence,

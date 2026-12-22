@@ -93,7 +93,7 @@ No eFuses are programmed by this firmware.
 
 ### TOTP accounts
 
-After PIN unlock, select **+ Add account**, provide the issuer, account name
+After PIN unlock, select **Scan QR → Manual entry** to provide the issuer, account name
 and Base32 secret, review and confirm. Tap an existing row to edit or delete.
 Use **System → Set UTC** in Settings if the account list shows UTC
 unavailable. See [account management](docs/accounts.md) for testing,
@@ -101,8 +101,9 @@ editing, deletion and clock behavior.
 
 ### Camera QR scanning
 
-On the unlocked account list, tap **Scan QR** to view the OV5640 camera and
-scan a TOTP setup QR. Confirm the parsed account and save. The manual form
+On the unlocked account list, tap **Scan QR** to view the fullscreen OV5640 camera,
+center a TOTP setup QR and tap the round white shutter to decode one frame. If decoding
+fails, adjust the view and capture again. Confirm the parsed account and save. The manual form
 also offers VGA and QVGA scans. See [camera validation](docs/camera.md) for
 the verified pin mapping, pinned dependencies, benchmark metrics and public
 test QR URI.

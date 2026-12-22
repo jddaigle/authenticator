@@ -351,21 +351,8 @@ static void recovery_screen(void)
 
 static void header(void)
 {
-    lv_obj_t *row = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 8);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *title = label(row, "Authenticator");
-    lv_obj_set_width(title, 146);
-#if LV_FONT_MONTSERRAT_20
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
-#endif
-    const char *notice = collection_test_mode() ? "TEST ROOT - disposable cards only" :
-        !collection_root_available() ? "Protected device key unavailable" : NULL;
-    if (notice) {
-        lv_obj_t *warning = label(row, notice);
-        lv_obj_set_width(warning, 296);
-        lv_obj_set_style_text_align(warning, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_style_text_color(warning, lv_color_hex(0xA4ABB5), 0);
-    }
+    if (!collection_test_mode() && !collection_root_available())
+        label(screen, "Protected device key unavailable");
     if (!collection_retry_available()) label(screen, "Retry storage unavailable");
 }
 
@@ -378,7 +365,16 @@ static void render(void)
     lv_obj_clean(screen);
     mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
-    header();
+    bool scanning = state == APP_STATE_SCAN_ACCOUNT;
+    bool account_home = state == APP_STATE_UNLOCKED || state == APP_STATE_CLOCK_INVALID;
+    bool account_editor = state == APP_STATE_MANUAL_ACCOUNT || state == APP_STATE_EDIT_ACCOUNT ||
+        state == APP_STATE_CONFIRM_ACCOUNT || state == APP_STATE_CONFIRM_DELETE;
+    lv_obj_set_style_pad_all(screen, scanning ? 0 : 12, 0);
+    if (scanning || account_home) lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    else lv_obj_add_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    if (!scanning) {
+        header();
+    }
     switch (state) {
     case APP_STATE_NO_CARD:
     case APP_STATE_BOOT:
@@ -438,7 +434,9 @@ static void render(void)
     case APP_STATE_EDIT_ACCOUNT:
     case APP_STATE_CONFIRM_ACCOUNT:
     case APP_STATE_CONFIRM_DELETE:
-        account_ui_render(screen, state);
+        account_ui_render(screen, state,
+            drawn_state == APP_STATE_SCAN_ACCOUNT && state == APP_STATE_MANUAL_ACCOUNT &&
+            collection_last_result() == COLLECTION_RESULT_DUPLICATE, diagnostic_clicked);
         break;
     case APP_STATE_RECOVERY_REQUIRED:
         label(screen, "This device is not registered for the collection. Recovery key required.");
@@ -455,7 +453,8 @@ static void render(void)
         label(screen, "Collection detected. Reinsert the card to check its device slot.");
         break;
     }
-    if (state != APP_STATE_SAVING && state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
+    if (!scanning && !account_home && !account_editor && state != APP_STATE_SAVING &&
+        state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
         ui_button(screen, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
     drawn_state = state;
     drawn_pending = collection_read_pending();

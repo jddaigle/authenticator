@@ -1,4 +1,5 @@
 #include "qr_account.h"
+#include "scanner_image.h"
 #include "qrcodegen.h"
 #include <assert.h>
 #include <stdio.h>
@@ -87,7 +88,34 @@ int main(int argc, char **argv)
         assert(qr_account_decode(decoder, code, data, image, length, &account) == QR_ACCOUNT_MULTIPLE);
         assert(!account.secret_length);
     }
+    uint8_t *rotated = malloc(SCANNER_PREVIEW_BYTES);
+    assert(rotated);
+    for (unsigned width = 320; width <= 640; width *= 2) {
+        unsigned height = width * 3 / 4;
+        unsigned crop_x = (width - SCANNER_PREVIEW_HEIGHT) / 2;
+        for (unsigned y = 0; y < height; y++) {
+            for (unsigned x = 0; x < width; x++)
+                image[y * width + x] = (uint8_t)(x * 31 + y * 17);
+        }
+        scanner_image_rotate_ccw(image, width, height, rotated);
+        for (unsigned y = 0; y < SCANNER_PREVIEW_HEIGHT; y++) {
+            for (unsigned x = 0; x < height; x++)
+                assert(rotated[y * height + x] == image[x * width + crop_x + SCANNER_PREVIEW_HEIGHT - 1 - y]);
+        }
+        // A QR at the center of the visible area survives the crop and rotation.
+        memset(image, 255, width * height);
+        render(image, (int)width, (int)height, "otpauth://totp/Example:camera-demo?secret=JBSWY3DPEHPK3PXP",
+               (int)width / 2, (int)height / 2, 4, false);
+        scanner_image_rotate_ccw(image, width, height, rotated);
+        assert(quirc_resize(decoder, (int)height, SCANNER_PREVIEW_HEIGHT) == 0);
+        totp_account_t account;
+        assert(qr_account_decode(decoder, code, data, rotated, height * SCANNER_PREVIEW_HEIGHT, &account) == QR_ACCOUNT_VALID);
+        assert(!strcmp(account.account, "camera-demo"));
+        totp_account_clear(&account);
+    }
+    free(rotated);
     if (argc == 2) {
+        assert(quirc_resize(decoder, 640, 480) == 0);
         memset(image, 255, 640 * 480);
         render(image, 640, 480, "otpauth://totp/Example:camera-demo?secret=JBSWY3DPEHPK3PXP",
                320, 240, 8, false);
@@ -105,6 +133,6 @@ int main(int argc, char **argv)
     free(data);
     free(image);
     quirc_destroy(decoder);
-    puts("PASS: real QR decoding at VGA and QVGA, mirror, malformed/unrelated/recovery QR, multiple codes and cleared decoder buffers");
+    puts("PASS: QR decoding, VGA/QVGA pixel-exact counterclockwise rotation, centered crop, malformed/multiple codes and cleared buffers");
     return 0;
 }

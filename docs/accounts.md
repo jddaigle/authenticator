@@ -3,13 +3,14 @@
 The authenticator now opens the account list after a verified PIN unlock or
 initial collection creation. One FAT32 card contains one encrypted collection
 with up to 256 accounts. The list displays issuer, account name, live code
-and seconds remaining. Six accounts are presented per page in two landscape columns, with scrolling
-and Previous/Next navigation for larger collections. Lock is available directly
-from the list.
+and seconds remaining. Accounts appear in two landscape columns in a single
+continuous scrolling list with a fixed toolbar. The UI reuses up to eight
+cards as the list scrolls, keeping memory requirements bounded for the full
+256-account collection. Long names remain accessible by opening the account.
 
 ## Add and edit
 
-Tap **+ Add account**, enter an optional issuer and required account name,
+Tap **Scan QR → Manual entry**, enter an optional issuer and required account name,
 choose SHA1, SHA256 or SHA512, six or eight digits and a period from 15 to
 120 seconds. Defaults are SHA1, six digits and 30 seconds. Tap **Enter secret**
 and enter the Base32 characters on the dedicated masked keypad. It displays
@@ -21,7 +22,7 @@ Tap an account row to edit it. The existing secret is retained by default
 and its bytes are never shown. Choose **Replace secret** explicitly to enter
 a replacement. A stable random account ID survives metadata and secret
 changes. Duplicate issuer/account identities are rejected, including on
-edit. An account can be deleted only after selecting **Delete account**
+edit. An account can be deleted only after selecting the red trash icon
 and confirming the named account in the deletion screen.
 
 The unlocked list also offers [camera QR scanning](camera.md). A valid TOTP
@@ -71,7 +72,7 @@ Use the explicit test-root firmware and a disposable test card until production
 key provisioning is completed. Do not enter live account secrets in that build.
 
 1. Unlock a collection created by #12. Verify the empty state or previous
-   accounts appear. Tap **+ Add account**.
+   accounts appear. Tap **Scan QR → Manual entry**.
 2. Enter issuer `Example`, account `demo`, public test secret
    `JBSWY3DPEHPK3PXP`, SHA1, six digits, 30 seconds. Review and save.
    Verify the number and countdown update when UTC is valid.
@@ -82,12 +83,15 @@ key provisioning is completed. Do not enter live account secrets in that build.
 5. Edit the account name or period while retaining its existing secret. Save,
    unlock again and verify the edit persisted. Select explicit secret
    replacement and verify the resulting code changes.
-6. Select Delete account, cancel the confirmation, and verify it remains.
+6. Tap the red trash icon, cancel the confirmation, and verify the account remains.
    Repeat and confirm deletion. The previous encrypted snapshot remains
    available as the backup.
 7. Check that lock, card removal and invalid RTC hide codes. With invalid UTC,
    verify account management still works. On a test card, interrupt a save
    and verify that the firmware never reports an unverified commit as success.
+8. Add the eight public QR fixtures, scroll past the sixth account and back
+   to the top, and verify that names, live codes and edit actions match each
+   account. Check that the Settings, Lock and Scan QR toolbar stays visible.
 
 Run `./tools/test-vault.sh` for account model add/edit/delete, duplicate and
 malformed input rejection, explicit secret replacement, stable IDs, encrypted

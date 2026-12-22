@@ -20,5 +20,7 @@ typedef struct {
 // Camera worker only. The frame is grayscale, borrowed until the next
 // capture or stop. The driver owns one framebuffer; no caller frees it.
 esp_err_t board_camera_start(board_camera_resolution_t resolution);
+// OV5640 sensor controls, applied on the camera worker between frames.
+esp_err_t board_camera_set_image_controls(int brightness, int contrast, int exposure);
 esp_err_t board_camera_capture(board_camera_frame_t *frame);
 esp_err_t board_camera_stop(void);

@@ -35,10 +35,10 @@ immediately, including repeated PIN digits.
 The PIN keypad sits beside the masked input and primary action, with
 96 × 52 pixel digit keys, a double-width zero and a backspace icon. The
 recovery QR sits beside the grouped key and confirmation. The account list
-uses two columns with live codes and countdowns, direct Add, Scan and Lock
-actions, and scrolling within each six-account page. Account entry fields
+uses two columns with live codes and countdowns, a Settings, Lock and
+Scan QR toolbar with icons, and continuous vertical scrolling. Account entry fields
 share horizontal rows; the masked Base32 keypad and the text keyboard use
-the wider screen. The camera viewfinder and scan controls sit side by side.
+the wider screen. The camera uses a fullscreen viewfinder with an overlaid shutter and scan controls.
 The diagnostic UTC editor has a separate numeric keyboard next to its
 form. Other existing status and confirmation screens retain scrollable
 content. Authentication, cancellation and verified storage behavior are
@@ -71,7 +71,7 @@ Check these additional physical interactions:
   and check long issuer/account names, 6/8-digit codes and countdowns.
 - Use the text and Base32 keyboards, algorithm/digits selection, review
   and confirmation. Confirm cancel and lock clear sensitive fields.
-- Scan a public QR with the side-by-side preview. Cancel and retry, or
+- Scan a public QR with the fullscreen preview. Cancel and retry, or
   use manual entry.
 - Open the diagnostic UTC editor and verify that all 14 digits, Save and
   Cancel remain accessible. Check diagnostic tabs and their scrolling.

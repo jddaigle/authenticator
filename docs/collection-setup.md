@@ -19,8 +19,8 @@ metadata. Keep the configured HMAC block stable. See the
 For development on an unprovisioned board, explicitly configure
 `CONFIG_AUTHENTICATOR_TEST_ROOT=y`. This build always uses a public
 synthetic mock HMAC root and a separate identifier domain
-`TOTP-TEST-DEVICE-ID-v1`. Its screen displays **TEST ROOT - disposable
-cards only**. It can exercise the full setup and login workflow using a
+`TOTP-TEST-DEVICE-ID-v1`. Settings → System identifies the test root mode.
+It can exercise the full setup and login workflow using a
 test FAT32 card. Never enroll real TOTP secrets in this build. The setting
 defaults to off and there is no automatic fallback from the protected root
 to the public fixture. The test and hardware modes use separate retry

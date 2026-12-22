@@ -17,6 +17,7 @@
 #include "crypto_tests.h"
 #include "ui.h"
 #include "collection_ui.h"
+#include "collection.h"
 #include "landscape_layout.h"
 
 static const char *TAG = "hw_diag";
@@ -518,6 +519,7 @@ void ui_show_diagnostics(void)
 
     add_label(sys_tab, "Waveshare Type B  /  Settings");
     add_button(sys_tab, "Authenticator", open_collection, NULL);
+    if (collection_test_mode()) add_label(sys_tab, "Device key mode: Test root");
     const char *firmware_version = esp_app_get_description()->version;
     ESP_LOGI(TAG, "Firmware %s, built %s", firmware_version, FIRMWARE_BUILD_TIMESTAMP);
     lv_label_set_text_fmt(add_label(sys_tab, ""),

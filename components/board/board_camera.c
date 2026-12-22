@@ -76,6 +76,19 @@ esp_err_t board_camera_capture(board_camera_frame_t *frame)
     return ESP_OK;
 }
 
+esp_err_t board_camera_set_image_controls(int brightness, int contrast, int exposure)
+{
+    if (brightness < -3 || brightness > 3 || contrast < -3 || contrast > 3 ||
+        exposure < -5 || exposure > 5) return ESP_ERR_INVALID_ARG;
+    sensor_t *sensor = active ? esp_camera_sensor_get() : NULL;
+    if (!sensor) return ESP_ERR_INVALID_STATE;
+    bool ok = true;
+    if (sensor->status.brightness != brightness && sensor->set_brightness(sensor, brightness) != 0) ok = false;
+    if (sensor->status.contrast != contrast && sensor->set_contrast(sensor, contrast) != 0) ok = false;
+    if (sensor->status.ae_level != exposure && sensor->set_ae_level(sensor, exposure) != 0) ok = false;
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
 esp_err_t board_camera_stop(void)
 {
     esp_err_t result = ESP_OK;
