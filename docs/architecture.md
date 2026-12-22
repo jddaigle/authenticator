@@ -5,7 +5,8 @@ runs on the main task alongside LVGL and owns a card, session and view epoch.
 The session reducer is independent of ESP-IDF and LVGL. It takes typed events
 and monotonic time, validates transition preconditions, and returns effects to
 the controller. Card classification, collection setup and vault authentication now supply worker events. The account list, manual provisioning, editing and deletion now use authenticated
-snapshots and verified saves. Camera scanning and recovery screens are future work.
+snapshots and verified saves. The camera worker supplies bounded TOTP QR results to the same account
+confirmation state. Recovery-key scanning remains future work.
 
 | Boundary | Owns |
 | --- | --- |
@@ -14,6 +15,7 @@ snapshots and verified saves. Camera scanning and recovery screens are future wo
 | Worker coordinator | Bounded storage, camera and KDF lanes. Storage reads and writes share a lane |
 | Collection coordinator | PIN setup and unlock, one-time recovery data, worker-owned encrypted file transfer, session DEK lifecycle |
 | Vault codec | Bounded binary snapshots, authenticated key slots, manifest and encrypted account payload |
+| Camera scanner | OV5640 frame ownership, bounded grayscale preview, quirc decoding and epoch-gated parsed account transfer |
 | Device adapters | Actual SD mount, RTC, camera and driver operations |
 | LVGL UI | Rendering and user interaction on the main task |
 

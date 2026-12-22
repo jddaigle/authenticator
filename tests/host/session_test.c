@@ -412,10 +412,39 @@ static void test_account_edits_without_clock(void)
     expect_no_access(&test);
 }
 
+static void test_account_scan_without_clock(void)
+{
+    fixture_t test = {0};
+    app_session_init(&test.session, 0);
+    login(&test, false);
+    expect(&test, APP_STATE_CLOCK_INVALID);
+    assert(action(&test, APP_EVENT_START_ACCOUNT_SCAN) & APP_EFFECT_SCAN_ACCOUNT);
+    expect(&test, APP_STATE_SCAN_ACCOUNT);
+    assert(!app_session_can_show_codes(&test.session));
+    app_epoch_t scan = test.session.epoch;
+    action(&test, APP_EVENT_START_ACCOUNT_MANUAL);
+    expect(&test, APP_STATE_MANUAL_ACCOUNT);
+    dispatch(&test, (app_event_t){.kind = APP_EVENT_ACCOUNT_QR_ACCEPTED, .epoch = scan});
+    expect(&test, APP_STATE_MANUAL_ACCOUNT);
+    assert(action(&test, APP_EVENT_START_ACCOUNT_SCAN) & APP_EFFECT_SCAN_ACCOUNT);
+    worker_result(&test, APP_EVENT_ACCOUNT_QR_ACCEPTED);
+    expect(&test, APP_STATE_CONFIRM_ACCOUNT);
+    assert(action(&test, APP_EVENT_ACCOUNT_SAVE_CONFIRMED) & APP_EFFECT_SAVE);
+    worker_result(&test, APP_EVENT_SAVE_VERIFIED);
+    expect(&test, APP_STATE_CLOCK_INVALID);
+    assert(action(&test, APP_EVENT_START_ACCOUNT_SCAN) & APP_EFFECT_SCAN_ACCOUNT);
+    scan = test.session.epoch;
+    action(&test, APP_EVENT_CARD_REMOVED);
+    dispatch(&test, (app_event_t){.kind = APP_EVENT_ACCOUNT_QR_ACCEPTED, .epoch = scan});
+    expect(&test, APP_STATE_NO_CARD);
+    expect_no_access(&test);
+}
+
 int main(void)
 {
     test_existing_artifacts_block_initialization();
     test_account_edits_without_clock();
+    test_account_scan_without_clock();
     test_collection_setup_and_write_permission();
     test_retry_clock_and_auto_lock();
     test_restored_retry_and_completion_at_idle_deadline();

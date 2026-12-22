@@ -32,7 +32,7 @@ void collection_records_free(collection_records_t *records)
     }
 }
 
-static bool duplicate(const collection_records_t *records, size_t index, const totp_account_t *account)
+bool collection_account_duplicate(const collection_records_t *records, size_t index, const totp_account_t *account)
 {
     for (size_t i = 0; i < records->count; i++) {
         if (i != index && totp_same_identity(&records->items[i].account, account)) return true;
@@ -65,7 +65,7 @@ account_change_result_t collection_account_parse(const collection_records_t *rec
         out->digits = digits;
         out->period = period;
     }
-    if (duplicate(records, index, out)) {
+    if (collection_account_duplicate(records, index, out)) {
         totp_account_clear(out);
         return ACCOUNT_CHANGE_DUPLICATE;
     }
@@ -82,7 +82,7 @@ account_change_result_t collection_records_change(const collection_records_t *re
         (remove && index == SIZE_MAX) || (!remove && !draft) ||
         (index == SIZE_MAX && !new_id)) return ACCOUNT_CHANGE_INVALID;
     if (index == SIZE_MAX && records->count >= VAULT_MAX_ACCOUNTS) return ACCOUNT_CHANGE_CAPACITY;
-    if (!remove && duplicate(records, index, draft)) return ACCOUNT_CHANGE_DUPLICATE;
+    if (!remove && collection_account_duplicate(records, index, draft)) return ACCOUNT_CHANGE_DUPLICATE;
     if (index == SIZE_MAX) {
         for (size_t i = 0; i < records->count; i++)
             if (!memcmp(new_id, records->items[i].id, VAULT_ID_BYTES)) return ACCOUNT_CHANGE_INVALID;

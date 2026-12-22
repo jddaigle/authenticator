@@ -524,8 +524,9 @@ static app_effects_t user_event(app_session_t *session, app_event_kind_t kind, u
         }
         break;
     case APP_EVENT_START_ACCOUNT_SCAN:
-        if (session->state == APP_STATE_MANUAL_ACCOUNT || app_session_can_show_codes(session)) {
-            return enter(session, APP_STATE_SCAN_ACCOUNT) | APP_EFFECT_SCAN_ACCOUNT;
+        if (session->authenticated && (session->state == APP_STATE_MANUAL_ACCOUNT ||
+            session->state == APP_STATE_UNLOCKED || session->state == APP_STATE_CLOCK_INVALID)) {
+            return enter(session, APP_STATE_SCAN_ACCOUNT) | APP_EFFECT_SCAN_ACCOUNT | APP_EFFECT_CLEAR_INPUT;
         }
         break;
     case APP_EVENT_START_ACCOUNT_MANUAL:

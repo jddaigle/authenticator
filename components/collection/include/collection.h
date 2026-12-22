@@ -25,6 +25,7 @@ typedef enum {
     COLLECTION_RESULT_DUPLICATE,
     COLLECTION_RESULT_INVALID_ACCOUNT,
     COLLECTION_RESULT_CAPACITY,
+    COLLECTION_RESULT_CAMERA,
 } collection_result_t;
 
 bool collection_init(void);
@@ -55,6 +56,7 @@ bool collection_draft_view(collection_account_view_t *view);
 totp_result_t collection_account_code(size_t index, int64_t utc, totp_cache_t *cache, totp_display_t *display);
 bool collection_account_prepare(size_t index, totp_text_t issuer, totp_text_t account,
     totp_text_t secret, bool replace_secret, totp_algorithm_t algorithm, unsigned digits, unsigned period);
+bool collection_scan_start(bool qvga);
 bool collection_account_save(void);
 bool collection_account_delete(size_t index);
 

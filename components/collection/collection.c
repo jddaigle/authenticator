@@ -1,5 +1,6 @@
 #include "collection.h"
 #include "account_model.h"
+#include "scanner.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +12,7 @@
 #include "storage_vault.h"
 
 enum { PREPARED_CAPACITY = 1024, SETUP_PAYLOAD_CAPACITY = 128 };
-typedef enum { TRANSFER_NONE, TRANSFER_LOGIN, TRANSFER_PREPARED, TRANSFER_EDIT, TRANSFER_RECORDS } transfer_kind_t;
+typedef enum { TRANSFER_NONE, TRANSFER_LOGIN, TRANSFER_PREPARED, TRANSFER_EDIT, TRANSFER_RECORDS, TRANSFER_SCAN_DRAFT } transfer_kind_t;
 typedef struct {
     uint8_t *data;
     size_t length;
@@ -81,6 +82,19 @@ static void clear_transfer(void)
     release_data(old.data, old.length);
 }
 
+static void clear_scan_transfer(void)
+{
+    if (!transfer_mutex) return;
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    transfer_t old = {0};
+    if (transfer.kind == TRANSFER_SCAN_DRAFT) {
+        old = transfer;
+        transfer = (transfer_t){0};
+    }
+    xSemaphoreGive(transfer_mutex);
+    release_data(old.data, old.length);
+}
+
 static bool put_transfer(const app_work_job_t *job, transfer_kind_t kind, uint8_t *data, size_t length)
 {
     xSemaphoreTake(transfer_mutex, portMAX_DELAY);
@@ -121,6 +135,21 @@ static collection_records_t *take_records(const app_work_result_t *work)
     return next;
 }
 
+static bool take_scan_draft(const app_work_result_t *work, totp_account_t *out)
+{
+    bool ok = false;
+    xSemaphoreTake(transfer_mutex, portMAX_DELAY);
+    if (transfer.kind == TRANSFER_SCAN_DRAFT && transfer.length == sizeof(*out) &&
+        transfer.card_epoch == work->card_epoch && transfer.session_epoch == work->session_epoch) {
+        memcpy(out, transfer.data, sizeof(*out));
+        release_data(transfer.data, transfer.length);
+        transfer = (transfer_t){0};
+        ok = true;
+    }
+    xSemaphoreGive(transfer_mutex);
+    return ok;
+}
+
 static bool put_edit(collection_records_t *next)
 {
     app_epoch_t epoch = app_controller_session()->epoch;
@@ -137,6 +166,7 @@ static bool put_edit(collection_records_t *next)
 bool collection_init(void)
 {
     transfer_mutex = xSemaphoreCreateMutex();
+    scanner_init();
     retry_ready = pin_retry_init();
     vault_esp_identity(&identity);
     return transfer_mutex != NULL;
@@ -146,6 +176,8 @@ void collection_cleanup(app_effects_t effects, void *context)
 {
     (void)context;
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
+        scanner_clear_preview();
+        clear_scan_transfer();
         totp_account_clear(&draft);
         draft_valid = false;
         draft_index = SIZE_MAX;
@@ -493,6 +525,26 @@ done:
     send_reply(out, &reply);
 }
 
+static void scan_worker(const app_work_job_t *job, app_work_result_t *out)
+{
+    reply_t reply = {.status = COLLECTION_RESULT_CAMERA};
+    if (job->size == sizeof(bool)) {
+        bool qvga;
+        memcpy(&qvga, job->bytes, sizeof(qvga));
+        totp_account_t *scanned = calloc(1, sizeof(*scanned));
+        if (scanned) {
+            scanner_result_t result = scanner_run(job, qvga, scanned);
+            if (result == SCANNER_FOUND &&
+                put_transfer(job, TRANSFER_SCAN_DRAFT, (uint8_t *)scanned, sizeof(*scanned))) {
+                scanned = NULL;
+                reply.status = COLLECTION_RESULT_OK;
+            }
+            release_data((uint8_t *)scanned, sizeof(*scanned));
+        } else reply.status = COLLECTION_RESULT_CAPACITY;
+    }
+    send_reply(out, &reply);
+}
+
 static void dispatch_work(app_event_kind_t event, app_effects_t effect,
                           app_work_handler_t handler, const void *input, size_t size)
 {
@@ -565,6 +617,24 @@ static bool save_change(size_t index, bool remove)
     totp_account_clear(&draft);
     draft_valid = false;
     return true;
+}
+
+bool collection_scan_start(bool qvga)
+{
+    app_state_t state = app_controller_session()->state;
+    if (!records_available() || (state != APP_STATE_UNLOCKED && state != APP_STATE_CLOCK_INVALID &&
+        state != APP_STATE_MANUAL_ACCOUNT)) return false;
+    if (records->count >= VAULT_MAX_ACCOUNTS) {
+        last_result = COLLECTION_RESULT_CAPACITY;
+        return false;
+    }
+    if (app_workers_pending(APP_WORK_CAMERA)) {
+        last_result = COLLECTION_RESULT_BUSY;
+        return false;
+    }
+    last_result = COLLECTION_RESULT_NONE;
+    dispatch_work(APP_EVENT_START_ACCOUNT_SCAN, APP_EFFECT_SCAN_ACCOUNT, scan_worker, &qvga, sizeof(qvga));
+    return app_controller_session()->state == APP_STATE_SCAN_ACCOUNT;
 }
 
 bool collection_account_save(void)
@@ -682,8 +752,11 @@ void collection_update(void)
         app_workers_clear(&work, sizeof(work));
     }
     app_state_t state = app_controller_session()->state;
-    if (state != APP_STATE_PREPARING_COLLECTION && state != APP_STATE_UNLOCKING && state != APP_STATE_SAVING) return;
-    app_work_kind_t lane = state == APP_STATE_SAVING ? APP_WORK_STORAGE_WRITE : APP_WORK_KDF;
+    if (state != APP_STATE_PREPARING_COLLECTION && state != APP_STATE_UNLOCKING && state != APP_STATE_SAVING &&
+        state != APP_STATE_SCAN_ACCOUNT) return;
+    app_work_kind_t lane = APP_WORK_KDF;
+    if (state == APP_STATE_SAVING) lane = APP_WORK_STORAGE_WRITE;
+    if (state == APP_STATE_SCAN_ACCOUNT) lane = APP_WORK_CAMERA;
     if (!app_controller_poll(lane, &work)) return;
     reply_t reply = {.status = COLLECTION_RESULT_STORAGE};
     if (work.size == sizeof(reply)) memcpy(&reply, work.bytes, sizeof(reply));
@@ -697,7 +770,20 @@ void collection_update(void)
     }
     last_result = reply.status;
     app_event_kind_t event = APP_EVENT_STORAGE_FAILED;
-    if (state == APP_STATE_PREPARING_COLLECTION) {
+    if (state == APP_STATE_SCAN_ACCOUNT) {
+        event = APP_EVENT_ACCOUNT_QR_FAILED;
+        if (reply.status == COLLECTION_RESULT_OK && records_available() &&
+            take_scan_draft(&work, &draft)) {
+            if (collection_account_duplicate(records, SIZE_MAX, &draft)) {
+                last_result = COLLECTION_RESULT_DUPLICATE;
+                totp_account_clear(&draft);
+            } else {
+                draft_index = SIZE_MAX;
+                draft_valid = true;
+                event = APP_EVENT_ACCOUNT_QR_ACCEPTED;
+            }
+        } else if (reply.status == COLLECTION_RESULT_OK) last_result = COLLECTION_RESULT_CAMERA;
+    } else if (state == APP_STATE_PREPARING_COLLECTION) {
         event = reply.status == COLLECTION_RESULT_OK ? APP_EVENT_COLLECTION_PREPARED : APP_EVENT_COLLECTION_PREPARE_FAILED;
         if (reply.status == COLLECTION_RESULT_OK) {
             memcpy(session_dek, reply.dek, sizeof(session_dek));

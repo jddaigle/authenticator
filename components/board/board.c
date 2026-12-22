@@ -21,6 +21,7 @@ enum { WIDTH = 320, HEIGHT = 480, ROWS = 48, BACKLIGHT = GPIO_NUM_6 };
 _Static_assert(HEIGHT % ROWS == 0 && sizeof(lv_color_t) == 2, "Expected whole RGB565 strips");
 
 static i2c_master_dev_handle_t touch;
+static esp_io_expander_handle_t expander;
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t done;
 static lv_color_t *strip;
@@ -53,9 +54,12 @@ static void init_i2c(void)
         .flags.enable_internal_pullup = true,
     };
     ESP_ERROR_CHECK(i2c_new_master_bus(&config, &bus));
-    esp_io_expander_handle_t expander;
     ESP_ERROR_CHECK(esp_io_expander_new_i2c_tca9554(bus,
                     ESP_IO_EXPANDER_I2C_TCA9554_ADDRESS_000, &expander));
+    // EXIO0 is the camera's active-high PWDN on both Type B schematics.
+    // Keep it in power-down outside a camera worker session.
+    ESP_ERROR_CHECK(esp_io_expander_set_dir(expander, IO_EXPANDER_PIN_NUM_0, IO_EXPANDER_OUTPUT));
+    ESP_ERROR_CHECK(esp_io_expander_set_level(expander, IO_EXPANDER_PIN_NUM_0, 1));
     const uint32_t reset = IO_EXPANDER_PIN_NUM_1;
     ESP_ERROR_CHECK(esp_io_expander_set_dir(expander, reset, IO_EXPANDER_OUTPUT));
     ESP_ERROR_CHECK(esp_io_expander_set_level(expander, reset, 0));
@@ -68,6 +72,11 @@ static void init_i2c(void)
     };
     ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &device, &touch));
     board_status_init(bus);
+}
+
+esp_err_t board_camera_power(bool enabled)
+{
+    return esp_io_expander_set_level(expander, IO_EXPANDER_PIN_NUM_0, enabled ? 0 : 1);
 }
 
 static void read_touch(lv_indev_drv_t *driver, lv_indev_data_t *data)

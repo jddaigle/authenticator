@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. Run `./tools/test-scanner.sh` for the QR decoder at VGA and QVGA. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -98,6 +98,14 @@ and Base32 secret, review and confirm. Tap an existing row to edit or delete.
 Use **System → Set UTC** in Diagnostics if the account list shows UTC
 unavailable. See [account management](docs/accounts.md) for testing,
 editing, deletion and clock behavior.
+
+### Camera QR scanning
+
+On the unlocked account list, tap **Scan QR** to view the OV5640 camera and
+scan a TOTP setup QR. Confirm the parsed account and save. The manual form
+also offers VGA and QVGA scans. See [camera validation](docs/camera.md) for
+the verified pin mapping, pinned dependencies, benchmark metrics and public
+test QR URI.
 
 ### Crypto self-test
 
@@ -163,6 +171,7 @@ comes from that revision's `bsp_display.c`.
 | Capacitive touch | AXS15231B at 0x3B, 400 kHz polling, no interrupt |
 | SDMMC D0, CMD, CLK | GPIO 9, 10, 11 respectively, one-bit mode |
 | SD CS / D3 | EXIO3, unused in one-bit SDMMC mode |
+| Camera (OV5640) | D0–D7 GPIO 45, 47, 48, 46, 42, 40, 39, 21; XCLK 38; PCLK 41; VSYNC 17; HREF 18; PWDN EXIO0; SCCB on I²C0 |
 | RTC and PMU | PCF85063A at 0x51, AXP2101 at 0x34 on I²C0 |
 
 The 40 MHz QSPI driver sends a full RGB565 frame from PSRAM in ten
@@ -179,9 +188,10 @@ development layout with no OTA slots or secret partition.
 ## Architecture and future work
 
 - `main/` sequences startup and owns the LVGL loop.
-- `components/board/` owns pins, buses, panel, touch, display buffers and timing.
+- `components/board/` owns pins, buses, panel, touch, camera, display buffers and timing.
 - `components/ui/` renders diagnostics and handles LVGL events.
 - `components/storage/` runs card checks, verifies and commits encrypted snapshots in a single storage worker, and stores the RTC diagnostic checkpoint in NVS. See [vault transactions](docs/vault-storage.md).
+- `components/scanner/` handles grayscale preview and bounded QR decoding on the camera worker. See [camera](docs/camera.md).
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
 - `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
 - `components/collection/` coordinates setup, unlock, recovery display and worker-owned buffers. See [collection setup](docs/collection-setup.md).
@@ -189,7 +199,6 @@ development layout with no OTA slots or secret partition.
 
 The following features are **design work only** and require separate review.
 
-- Add camera-based TOTP QR provisioning to the manual account workflow.
 - Integrate recovery-key import and explicit backup confirmation with verified MicroSD transactions.
 - Implement recovery-key import and device access replacement procedures.
 - Design authenticated time synchronization and evaluate offline RTC drift

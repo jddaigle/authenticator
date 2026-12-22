@@ -153,7 +153,9 @@ bool app_workers_init(void)
     for (size_t i = 0; i < LANE_COUNT; i++) {
         // Each lane runs at the main task's priority and blocks between jobs.
         // FatFs file objects and long-filename routines need additional stack.
-        const uint32_t stack_bytes = i == STORAGE_LANE ? 12288 : 6144;
+        uint32_t stack_bytes = 6144;
+        if (i == STORAGE_LANE) stack_bytes = 12288;
+        if (i == CAMERA_LANE) stack_bytes = 24576; // quirc decode and ECC scratch
         if (xTaskCreate(run_lane, names[i], stack_bytes, &lanes[i], tskIDLE_PRIORITY + 1,
                         &lanes[i].task) != pdPASS) {
             for (size_t started = 0; started < i; started++) {

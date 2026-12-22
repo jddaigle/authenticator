@@ -1,4 +1,5 @@
 #include "account_ui.h"
+#include "scan_ui.h"
 #include "collection_ui.h"
 #include "collection.h"
 #include "vault.h"
@@ -30,6 +31,7 @@ typedef struct {
 static account_form_t form;
 static account_row_t rows[PAGE_ROWS];
 static unsigned row_count, page;
+static bool scan_qvga;
 static char name[TOTP_FIELD_MAX + 1];
 static collection_account_view_t confirmation;
 static lv_obj_t *parent_screen, *issuer_input, *account_input, *period_input, *keyboard;
@@ -95,6 +97,7 @@ static void clear_display(void)
 
 void account_ui_before_render(void)
 {
+    scan_ui_before_render();
     clear_display();
     wipe_textarea(issuer_input);
     wipe_textarea(account_input);
@@ -109,8 +112,13 @@ void account_ui_before_render(void)
 void account_ui_clear(app_effects_t effects)
 {
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
+        scan_ui_clear();
         vault_crypto_clear(&form, sizeof(form));
         form.index = SIZE_MAX;
+        form.fields.algorithm = TOTP_SHA1;
+        form.fields.digits = 6;
+        form.fields.period = 30;
+        form.replace_secret = true;
         wipe_textarea(issuer_input);
         wipe_textarea(account_input);
         wipe_textarea(period_input);
@@ -127,7 +135,8 @@ static const char *error_text(void)
     case COLLECTION_RESULT_DUPLICATE: return "An account with this issuer and name already exists.";
     case COLLECTION_RESULT_INVALID_ACCOUNT: return "Check the account name, Base32 secret and period.";
     case COLLECTION_RESULT_CAPACITY: return "Collection or memory capacity reached.";
-    case COLLECTION_RESULT_BUSY: return "Storage busy. Try again.";
+    case COLLECTION_RESULT_BUSY: return "Worker busy. Try again.";
+    case COLLECTION_RESULT_CAMERA: return "Camera unavailable. Enter the account manually or try QVGA.";
     case COLLECTION_RESULT_FULL: return "MicroSD full.";
     case COLLECTION_RESULT_READ_ONLY: return "MicroSD is read-only.";
     case COLLECTION_RESULT_ROOT: return "Random source unavailable.";
@@ -145,6 +154,24 @@ static void add_clicked(lv_event_t *event)
     form.fields.digits = 6;
     form.fields.period = 30;
     form.replace_secret = true;
+}
+
+static void scan_clicked(lv_event_t *event)
+{
+    bool qvga = (uintptr_t)lv_event_get_user_data(event) != 0;
+    app_epoch_t before = app_controller_session()->epoch;
+    if (collection_scan_start(qvga)) {
+        scan_qvga = qvga;
+        form.index = SIZE_MAX;
+        form.replace_secret = true;
+        collection_ui_redraw();
+    } else {
+        if (status) {
+            lv_label_set_text(status, error_text());
+            lv_obj_scroll_to_view(status, LV_ANIM_OFF);
+        }
+        if (!app_epoch_equal(before, app_controller_session()->epoch)) collection_ui_redraw();
+    }
 }
 
 static void edit_clicked(lv_event_t *event)
@@ -179,6 +206,9 @@ static void account_list(void)
     if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(add, LV_STATE_DISABLED);
     lv_obj_t *lock = button(actions, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
     lv_obj_set_width(lock, LV_PCT(30));
+    lv_obj_t *scan = button(parent_screen, "Scan QR", scan_clicked, NULL);
+    if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
+    status = label(parent_screen, "", false);
     if (!app_controller_session()->clock_trusted)
         label(parent_screen, "UTC unavailable. Set UTC in System diagnostics.", false);
     if (!count) {
@@ -362,6 +392,13 @@ static void account_editor(void)
         return;
     }
     label(parent_screen, form.index == SIZE_MAX ? "Add TOTP account" : "Edit TOTP account", false);
+    if (form.index == SIZE_MAX) {
+        collection_result_t last = collection_last_result();
+        if (last == COLLECTION_RESULT_CAMERA || last == COLLECTION_RESULT_DUPLICATE ||
+            last == COLLECTION_RESULT_BUSY) label(parent_screen, error_text(), false);
+        button(parent_screen, "Scan QR (VGA)", scan_clicked, NULL);
+        button(parent_screen, "Scan QR (QVGA)", scan_clicked, (void *)(uintptr_t)1);
+    }
     issuer_input = text_field("Issuer (optional)", form.fields.issuer, TOTP_FIELD_MAX);
     account_input = text_field("Account name", form.fields.account, TOTP_FIELD_MAX);
     label(parent_screen, "Algorithm", false);
@@ -453,6 +490,9 @@ void account_ui_render(lv_obj_t *parent, app_state_t state)
     case APP_STATE_CLOCK_INVALID:
         account_list();
         break;
+    case APP_STATE_SCAN_ACCOUNT:
+        scan_ui_render(parent_screen, scan_qvga);
+        break;
     case APP_STATE_MANUAL_ACCOUNT:
     case APP_STATE_EDIT_ACCOUNT:
         account_editor();
@@ -488,3 +528,5 @@ void account_ui_update(int64_t utc)
         totp_display_clear(&display);
     }
 }
+
+void account_ui_scan_update(void) { scan_ui_update(); }

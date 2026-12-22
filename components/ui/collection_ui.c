@@ -413,6 +413,7 @@ static void render(void)
         break;
     case APP_STATE_UNLOCKED:
     case APP_STATE_CLOCK_INVALID:
+    case APP_STATE_SCAN_ACCOUNT:
     case APP_STATE_MANUAL_ACCOUNT:
     case APP_STATE_EDIT_ACCOUNT:
     case APP_STATE_CONFIRM_ACCOUNT:
@@ -497,6 +498,7 @@ void collection_ui_update(void)
             lv_label_set_text(status, result_text());
     }
     if (sampled || render_needed) account_ui_update(sampled_utc);
+    account_ui_scan_update();
     if (session->state == APP_STATE_RETRY_DELAY && status) {
         uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
         uint64_t elapsed = now >= session->retry_since_ms ? now - session->retry_since_ms : 0;

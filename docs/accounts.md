@@ -24,9 +24,9 @@ changes. Duplicate issuer/account identities are rejected, including on
 edit. An account can be deleted only after selecting **Delete account**
 and confirming the named account in the deletion screen.
 
-Manual entry is the current scope. Camera QR scanning and device access
-management remain deferred. The vault and TOTP parser can support QR
-provisioning later.
+The unlocked list also offers [camera QR scanning](camera.md). A valid TOTP
+QR populates the confirmation screen, while unsupported or unavailable camera
+input has a manual fallback. Device access management remains deferred.
 
 ## Verified storage
 

@@ -20,6 +20,7 @@ size_t collection_records_size(size_t count);
 collection_records_t *collection_records_decode(const uint8_t *payload, size_t length,
     const vault_info_t *info, const uint8_t manifest[VAULT_MANIFEST_BYTES]);
 void collection_records_free(collection_records_t *records);
+bool collection_account_duplicate(const collection_records_t *records, size_t index, const totp_account_t *account);
 account_change_result_t collection_account_parse(const collection_records_t *records,
     size_t index, totp_text_t issuer, totp_text_t account, totp_text_t secret,
     bool replace_secret, totp_algorithm_t algorithm, unsigned digits, unsigned period,
