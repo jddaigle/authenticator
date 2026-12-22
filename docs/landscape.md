@@ -35,8 +35,8 @@ immediately, including repeated PIN digits.
 The PIN keypad sits beside the masked input and primary action, with
 96 × 52 pixel digit keys, a double-width zero and a backspace icon. The
 recovery QR sits beside the grouped key and confirmation. The account list
-uses two columns with live codes and countdowns, a Settings, Lock and
-Scan QR toolbar with icons, and continuous vertical scrolling. Account entry fields
+uses two columns with masked codes and live countdowns, a Settings, Lock,
+Edit and Scan QR toolbar with icons, and continuous vertical scrolling. Account entry fields
 share horizontal rows; the masked Base32 keypad and the text keyboard use
 the wider screen. The camera uses a fullscreen viewfinder with an overlaid shutter and scan controls.
 The diagnostic UTC editor has a separate numeric keyboard next to its

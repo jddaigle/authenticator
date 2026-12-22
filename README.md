@@ -37,7 +37,7 @@ Run the application lifecycle and worker queue tests on the host with
 `./tools/test-session.sh`. Run the RFC TOTP and URI parser tests with
 `./tools/test-totp.sh`. The latter compiles the Mbed TLS sources bundled
 with the selected ESP-IDF checkout. Run `./tools/test-crypto.sh` for the
-cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. Run `./tools/test-scanner.sh` for the QR decoder at VGA and QVGA. Run `./tools/test-display.sh` for the landscape framebuffer and touch transform. See [application architecture](docs/architecture.md)
+cryptography interoperability and failure tests. Run `./tools/test-vault.sh` for the encrypted vault format, account management, corruption and FAT32 transaction fault-injection tests. Run `./tools/test-collection.sh` for the PIN retry policy and recovery encoding. Run `./tools/test-scanner.sh` for the QR decoder at VGA and QVGA. Run `./tools/test-display.sh` for the landscape framebuffer and touch transform. Run `./tools/test-keyboard.sh` for the USB keyboard report sequence and cancellation tests. See [application architecture](docs/architecture.md)
 for the state machine, worker queues, and cancellation contract.
 
 CMake selects ESP32-S3. The build produces `build/authenticator.elf`,
@@ -62,7 +62,9 @@ both the serial port and the USB JTAG interface. Substitute the actual port.
 ./tools/idf.sh -p /dev/ttyACM0 flash monitor
 ```
 
-Exit the monitor with Ctrl+]. If download mode is needed, hold BOOT,
+The unlocked account list starts the USB keyboard, which takes over the
+native USB port from USB Serial/JTAG. Reset to return to serial mode before
+flashing again. Exit the monitor with Ctrl+]. If download mode is needed, hold BOOT,
 press and release RESET, then release BOOT. Check the port again.
 
 ### On-device checks
@@ -94,7 +96,10 @@ No eFuses are programmed by this firmware.
 ### TOTP accounts
 
 After PIN unlock, select **Scan QR → Manual entry** to provide the issuer, account name
-and Base32 secret, review and confirm. Tap an existing row to edit or delete.
+and Base32 secret, review and confirm. Codes are masked until an account is
+tapped. Tap an account to open a large code view, then tap **Type** to
+send the code over USB or **Close** to return to the masked list. Select
+**Edit** in the toolbar to edit or delete an existing account.
 Use **System → Set UTC** in Settings if the account list shows UTC
 unavailable. See [account management](docs/accounts.md) for testing,
 editing, deletion and clock behavior.

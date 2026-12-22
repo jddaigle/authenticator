@@ -2,10 +2,10 @@
 
 The authenticator now opens the account list after a verified PIN unlock or
 initial collection creation. One FAT32 card contains one encrypted collection
-with up to 256 accounts. The list displays issuer, account name, live code
+with up to 256 accounts. The list displays issuer, account name, masked code
 and seconds remaining. Accounts appear in two landscape columns in a single
-continuous scrolling list with a fixed toolbar. The UI reuses up to eight
-cards as the list scrolls, keeping memory requirements bounded for the full
+continuous list. The toolbar scrolls with the cards. The UI reuses up to
+eight cards as the list scrolls, keeping memory requirements bounded for the full
 256-account collection. Long names remain accessible by opening the account.
 
 ## Add and edit
@@ -18,7 +18,8 @@ only the number of characters entered. The existing strict manual TOTP
 parser validates fields, Base32 and parameters. Review the account and tap
 **Save account** to commit it.
 
-Tap an account row to edit it. The existing secret is retained by default
+Tap **Edit** in the toolbar, then tap an account row to edit it. Select
+**Done** to exit edit mode. The existing secret is retained by default
 and its bytes are never shown. Choose **Replace secret** explicitly to enter
 a replacement. A stable random account ID survives metadata and secret
 changes. Duplicate issuer/account identities are rejected, including on
@@ -28,6 +29,50 @@ and confirming the named account in the deletion screen.
 The unlocked list also offers [camera QR scanning](camera.md). A valid TOTP
 QR populates the confirmation screen, while unsupported or unavailable camera
 input has a manual fallback. Device access management remains deferred.
+
+## USB keyboard (#16)
+
+In normal mode, tap any part of an account card to open a dedicated code
+page with its issuer, account name, current TOTP code and countdown.
+The page displays the current code through rollover. Tap **Type** to send
+the six or eight digits into the focused field on the USB host, or **Close**
+to return to the masked list. Opening the page never sends keyboard input.
+No Enter key is sent. Edit mode opens the editor instead and never queues
+keyboard input. A disconnected host still permits viewing the code.
+
+The Type B USB-C data lines connect to ESP32-S3 GPIO20 (D+) and GPIO19
+(D−), as shown in the [pinned Waveshare schematics](camera.md#board-verification).
+The keyboard uses Espressif's `esp_tinyusb` 2.2.1 and the TinyUSB HID class,
+as in the [ESP-IDF USB device example](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32s3/api-reference/peripherals/usb_device.html).
+The component starts when the normal account list is opened. The ESP32-S3
+internal USB PHY switches from USB Serial/JTAG to USB OTG, so the device
+enumerates as a keyboard and the serial/JTAG connection disappears until
+reset. The initial validation uses USB bus power. No external VBUS monitor
+GPIO was identified for self-powered USB operation on this board.
+
+Each explicit tap of **Type** computes a fresh code using the RTC. The keyboard sends
+separate key-press and release reports in the main loop. Input is cancelled
+on lock, removal, navigation, invalid time, edit mode, disconnect or expiry.
+The last second of a TOTP period is reserved for rollover instead of
+starting a new transmission. The host must have its intended input field
+focused and a keyboard layout that maps the top-row digit keys to digits.
+The queue and temporary display buffers are cleared on cancellation.
+
+### Physical keyboard test
+
+1. Connect the USB-powered board, unlock a disposable test collection and
+   wait for the host to recognize the TOTP Keyboard. On WSL, the keyboard
+   may re-enumerate on Windows after USB Serial/JTAG disconnects.
+2. Open a local text editor and focus an empty document. Tap a card in
+   either column. Verify the code page opens without sending any input.
+   With at least two seconds remaining, tap **Type** and verify the digits
+   match the displayed code without Enter.
+3. Verify the code and countdown update at rollover. Tap **Close** and
+   verify the list remains masked. Tap **Edit**, select the same account
+   and confirm its editor opens without typing. Tap **Done** and repeat.
+4. Test six- and eight-digit accounts, repeated digits, lock, removal and
+   invalid RTC. Reset the board before reflashing through USB Serial/JTAG.
+   Hold BOOT while pressing RESET if the flash port needs to be recovered.
 
 ## Verified storage
 
@@ -91,7 +136,7 @@ key provisioning is completed. Do not enter live account secrets in that build.
    and verify that the firmware never reports an unverified commit as success.
 8. Add the eight public QR fixtures, scroll past the sixth account and back
    to the top, and verify that names, live codes and edit actions match each
-   account. Check that the Settings, Lock and Scan QR toolbar stays visible.
+   account. Check that the toolbar scrolls out of view and returns at the top.
 
 Run `./tools/test-vault.sh` for account model add/edit/delete, duplicate and
 malformed input rejection, explicit secret replacement, stable IDs, encrypted

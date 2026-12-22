@@ -4,6 +4,9 @@
 #include "collection_ui.h"
 #include "collection.h"
 #include "vault.h"
+#include "keyboard.h"
+#include "board_status.h"
+#include "esp_timer.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,9 +49,14 @@ typedef struct {
 static account_form_t form;
 static account_row_t rows[VISIBLE_CARDS];
 static unsigned row_count;
-static lv_obj_t *account_scroll;
+static lv_obj_t *account_scroll, *account_cards;
 static lv_coord_t scroll_position;
 static int64_t displayed_utc = -1;
+static bool edit_mode;
+static size_t selected_account = SIZE_MAX;
+static totp_cache_t detail_cache;
+static char detail_code[TOTP_CODE_MAX + 1];
+static lv_obj_t *detail_code_label, *detail_countdown, *detail_type;
 static bool scan_qvga;
 static char name[TOTP_FIELD_MAX + 1];
 static collection_account_view_t confirmation;
@@ -99,6 +107,13 @@ static lv_obj_t *label(lv_obj_t *parent, const char *text, bool use_static)
     return object;
 }
 
+LV_FONT_DECLARE(account_name_font);
+
+static void style_issuer(lv_obj_t *object)
+{
+    lv_obj_set_style_text_font(object, &account_name_font, 0);
+    lv_obj_set_style_text_color(object, lv_color_hex(0xB5F52B), 0);
+}
 
 
 static void dispatch(app_event_kind_t kind)
@@ -123,6 +138,10 @@ static void wipe_textarea(lv_obj_t *object)
 
 static void clear_display(void)
 {
+    keyboard_cancel();
+    totp_cache_clear(&detail_cache);
+    vault_crypto_clear(detail_code, sizeof(detail_code));
+    if (detail_code_label) lv_obj_invalidate(detail_code_label);
     for (unsigned i = 0; i < row_count; i++) {
         totp_cache_clear(&rows[i].cache);
         vault_crypto_clear(&rows[i].view, sizeof(rows[i].view));
@@ -145,8 +164,9 @@ void account_ui_before_render(void)
     wipe_textarea(period_input);
     vault_crypto_clear(rows, sizeof(rows));
     row_count = 0;
-    account_scroll = NULL;
+    account_scroll = account_cards = NULL;
     displayed_utc = -1;
+    detail_code_label = detail_countdown = detail_type = NULL;
     issuer_input = account_input = period_input = keyboard = NULL;
     algorithm_input = digits_input = status = secret_count = NULL;
     parent_screen = NULL;
@@ -155,6 +175,7 @@ void account_ui_before_render(void)
 void account_ui_clear(app_effects_t effects)
 {
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
+        selected_account = SIZE_MAX;
         scan_ui_clear();
         vault_crypto_clear(&form, sizeof(form));
         form.index = SIZE_MAX;
@@ -169,6 +190,7 @@ void account_ui_clear(app_effects_t effects)
     if (effects & APP_EFFECT_CLEAR_SESSION) {
         scroll_position = 0;
         displayed_utc = -1;
+        edit_mode = false;
         clear_display();
     }
 }
@@ -210,10 +232,97 @@ static void account_card_clicked(lv_event_t *event)
 {
     account_row_t *row = lv_event_get_user_data(event);
     if (row->index == SIZE_MAX) return;
-    vault_crypto_clear(&form, sizeof(form));
-    if (!collection_account_view(row->index, &form.fields)) return;
-    form.index = row->index;
-    dispatch(APP_EVENT_OPEN_ACCOUNT_EDIT);
+    if (edit_mode) {
+        vault_crypto_clear(&form, sizeof(form));
+        if (!collection_account_view(row->index, &form.fields)) return;
+        form.index = row->index;
+        dispatch(APP_EVENT_OPEN_ACCOUNT_EDIT);
+        return;
+    }
+    selected_account = row->index;
+    collection_ui_redraw();
+}
+
+static void type_code_clicked(lv_event_t *event)
+{
+    (void)event;
+    if (selected_account == SIZE_MAX || edit_mode) return;
+    time_t utc;
+    if (board_rtc_read(&utc) != BOARD_RTC_RUNNING) {
+        keyboard_cancel();
+        account_ui_update(-1);
+        lv_label_set_text(status, "UTC unavailable. Set UTC in Settings.");
+        return;
+    }
+    totp_display_t display;
+    if (collection_account_code(selected_account, utc, &detail_cache, &display) != TOTP_OK) return;
+    account_ui_update(utc);
+    if (display.seconds_left <= 1) {
+        lv_label_set_text(status, "Code changing. Tap again.");
+    } else if (!keyboard_connected()) {
+        lv_label_set_text(status, "USB keyboard disconnected.");
+    } else if (keyboard_busy()) {
+        lv_label_set_text(status, "Keyboard busy. Tap again.");
+    } else {
+        // Leave one whole second of margin for the RTC's second resolution.
+        uint64_t deadline = (uint64_t)esp_timer_get_time() / 1000 +
+            (uint64_t)(display.seconds_left - 1) * 1000;
+        if (keyboard_type_code(display.code, deadline)) lv_label_set_text(status, "");
+        else lv_label_set_text(status, "Keyboard unavailable.");
+    }
+    totp_display_clear(&display);
+}
+
+static void close_code_clicked(lv_event_t *event)
+{
+    (void)event;
+    selected_account = SIZE_MAX;
+    keyboard_cancel();
+    collection_ui_redraw();
+}
+
+static void account_code_view(void)
+{
+    if (confirmation.issuer[0]) {
+        lv_obj_t *issuer = label(parent_screen, confirmation.issuer, true);
+        style_issuer(issuer);
+        lv_obj_set_style_text_align(issuer, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_max_height(issuer, 36, 0);
+    }
+    lv_obj_t *account = label(parent_screen, confirmation.account, true);
+    lv_obj_set_style_text_align(account, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_max_height(account, 36, 0);
+    lv_obj_t *code_area = ui_flow(parent_screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 8);
+    lv_obj_set_flex_grow(code_area, 1);
+    lv_obj_set_flex_align(code_area, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    detail_code_label = label(code_area, detail_code, true);
+    lv_obj_set_style_text_align(detail_code_label, LV_TEXT_ALIGN_CENTER, 0);
+#if LV_FONT_MONTSERRAT_32
+    lv_obj_set_style_text_font(detail_code_label, &lv_font_montserrat_32, 0);
+#elif LV_FONT_MONTSERRAT_20
+    lv_obj_set_style_text_font(detail_code_label, &lv_font_montserrat_20, 0);
+#endif
+    detail_countdown = label(code_area, "", false);
+    lv_obj_set_style_text_align(detail_countdown, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(detail_countdown, lv_color_hex(0xB5F52B), 0);
+    status = label(code_area, "", false);
+    lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 52, 8);
+    detail_type = ui_button(actions, LV_SYMBOL_KEYBOARD " Type", type_code_clicked, NULL);
+    lv_obj_set_size(detail_type, LV_PCT(49), 52);
+    ui_primary(detail_type);
+    lv_obj_add_state(detail_type, LV_STATE_DISABLED);
+    lv_obj_t *close = ui_button(actions, "Close", close_code_clicked, NULL);
+    lv_obj_set_size(close, LV_PCT(49), 52);
+}
+
+static void edit_mode_clicked(lv_event_t *event)
+{
+    (void)event;
+    edit_mode = !edit_mode;
+    selected_account = SIZE_MAX;
+    keyboard_cancel();
+    collection_ui_redraw();
 }
 
 static void update_visible_accounts(void)
@@ -221,7 +330,8 @@ static void update_visible_accounts(void)
     unsigned count = collection_account_count();
     lv_coord_t offset = lv_obj_get_scroll_y(account_scroll);
     scroll_position = offset > 0 ? offset : 0;
-    unsigned first = (unsigned)(scroll_position / ACCOUNT_ROW_HEIGHT) * ACCOUNT_COLUMNS;
+    lv_coord_t card_offset = scroll_position - lv_obj_get_y(account_cards);
+    unsigned first = card_offset > 0 ? (unsigned)(card_offset / ACCOUNT_ROW_HEIGHT) * ACCOUNT_COLUMNS : 0;
     bool changed = false;
     for (unsigned i = 0; i < row_count; i++) {
         account_row_t *row = &rows[i];
@@ -257,33 +367,36 @@ static void account_scrolled(lv_event_t *event)
 static void account_list(lv_event_cb_t settings_clicked)
 {
     unsigned count = collection_account_count();
-    lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    account_scroll = ui_flow(parent_screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 6);
+    lv_obj_set_flex_grow(account_scroll, 1);
+    lv_obj_add_flag(account_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(account_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(account_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_t *actions = ui_flow(account_scroll, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
     lv_obj_t *settings = ui_button(actions, LV_SYMBOL_SETTINGS " Settings", settings_clicked, NULL);
-    lv_obj_set_width(settings, 138);
+    lv_obj_set_width(settings, 119);
     lv_obj_t *lock = ui_button(actions, "Lock", event_clicked, (void *)(uintptr_t)APP_EVENT_LOCK);
-    lv_obj_set_width(lock, 118);
+    lv_obj_set_width(lock, 85);
     button_icon(lock, &lock_icon, lv_color_hex(0xF2F4F6));
+    lv_obj_t *edit = ui_button(actions, edit_mode ? LV_SYMBOL_OK " Done" : LV_SYMBOL_EDIT " Edit", edit_mode_clicked, NULL);
+    lv_obj_set_width(edit, 100);
+    if (edit_mode) ui_primary(edit);
     lv_obj_t *scan = ui_button(actions, "Scan QR", scan_clicked, NULL);
-    lv_obj_set_width(scan, 188);
+    lv_obj_set_width(scan, 134);
     ui_primary(scan);
     button_icon(scan, &qr_icon, lv_color_hex(0x101216));
     if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
-    if (collection_name(name)) label(parent_screen, name, true);
-    status = label(parent_screen, "", false);
+    if (collection_name(name)) label(account_scroll, name, true);
+    status = label(account_scroll, "", false);
+    if (!edit_mode && !keyboard_start()) lv_label_set_text(status, "USB keyboard unavailable.");
     if (!app_controller_session()->clock_trusted)
-        label(parent_screen, "UTC unavailable. Set UTC in System diagnostics.", false);
+        label(account_scroll, "UTC unavailable. Set UTC in System diagnostics.", false);
     if (!count) {
         scroll_position = 0;
-        label(parent_screen, "No accounts. Scan a TOTP QR to get started.", false);
+        label(account_scroll, "No accounts. Scan a TOTP QR to get started.", false);
         return;
     }
-    account_scroll = lv_obj_create(parent_screen);
-    lv_obj_remove_style_all(account_scroll);
-    lv_obj_set_size(account_scroll, LV_PCT(100), 0);
-    lv_obj_set_flex_grow(account_scroll, 1);
-    lv_obj_set_scroll_dir(account_scroll, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(account_scroll, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_t *cards = lv_obj_create(account_scroll);
+    lv_obj_t *cards = account_cards = lv_obj_create(account_scroll);
     lv_obj_remove_style_all(cards);
     lv_obj_set_size(cards, LV_PCT(100),
         ((count + ACCOUNT_COLUMNS - 1) / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT - ACCOUNT_GAP);
@@ -301,21 +414,27 @@ static void account_list(lv_event_cb_t settings_clicked)
         lv_obj_set_style_pad_row(card, 3, 0);
         lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
         lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_flag(card, LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_event_cb(card, account_card_clicked, LV_EVENT_CLICKED, row);
         row->issuer_label = label(card, row->view.issuer, true);
-        lv_obj_set_height(row->issuer_label, 18);
+        style_issuer(row->issuer_label);
+        lv_obj_clear_flag(row->issuer_label, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_height(row->issuer_label, 21);
         lv_label_set_long_mode(row->issuer_label, LV_LABEL_LONG_CLIP);
         row->account_label = label(card, row->view.account, true);
-        lv_obj_set_height(row->account_label, 32);
+        lv_obj_clear_flag(row->account_label, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_height(row->account_label, 28);
         lv_obj_t *code_row = ui_flow(card, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 4);
+        lv_obj_clear_flag(code_row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_flex_align(code_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         row->code_label = label(code_row, row->code, true);
         lv_obj_set_width(row->code_label, LV_PCT(67));
+        lv_obj_clear_flag(row->code_label, LV_OBJ_FLAG_CLICKABLE);
 #if LV_FONT_MONTSERRAT_20
         lv_obj_set_style_text_font(row->code_label, &lv_font_montserrat_20, 0);
 #endif
         row->count_label = label(code_row, row->countdown, true);
+        lv_obj_clear_flag(row->count_label, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_width(row->count_label, LV_PCT(29));
         lv_obj_set_style_text_align(row->count_label, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_style_text_color(row->count_label, lv_color_hex(0xB5F52B), 0);
@@ -565,9 +684,8 @@ static void save_clicked(lv_event_t *event)
 {
     (void)event;
     size_t index = form.index;
-    unsigned count = collection_account_count();
     if (collection_account_save()) {
-        if (index == SIZE_MAX) scroll_position = (count / ACCOUNT_COLUMNS) * ACCOUNT_ROW_HEIGHT;
+        if (index == SIZE_MAX) scroll_position = LV_COORD_MAX;
         collection_ui_redraw();
     } else lv_label_set_text(status, error_text());
 }
@@ -618,7 +736,13 @@ void account_ui_render(lv_obj_t *parent, app_state_t state, bool duplicate_scan,
     switch (state) {
     case APP_STATE_UNLOCKED:
     case APP_STATE_CLOCK_INVALID:
-        account_list(settings_clicked);
+        if (selected_account != SIZE_MAX && !edit_mode &&
+            collection_account_view(selected_account, &confirmation)) {
+            account_code_view();
+        } else {
+            selected_account = SIZE_MAX;
+            account_list(settings_clicked);
+        }
         break;
     case APP_STATE_SCAN_ACCOUNT:
         scan_ui_render(parent_screen, scan_qvga);
@@ -641,12 +765,35 @@ void account_ui_render(lv_obj_t *parent, app_state_t state, bool duplicate_scan,
 void account_ui_update(int64_t utc)
 {
     displayed_utc = utc;
+    if (detail_code_label) {
+        totp_display_t display;
+        bool valid = collection_account_code(selected_account, utc, &detail_cache, &display) == TOTP_OK;
+        char masked[TOTP_CODE_MAX + 1] = {0};
+        memset(masked, '*', confirmation.digits == 8 ? 8 : 6);
+        const char *code = valid ? display.code : masked;
+        if (strcmp(detail_code, code)) {
+            vault_crypto_clear(detail_code, sizeof(detail_code));
+            memcpy(detail_code, code, strlen(code) + 1);
+            lv_label_set_text_static(detail_code_label, detail_code);
+        }
+        char countdown[24];
+        if (valid) snprintf(countdown, sizeof(countdown), "%u s", display.seconds_left);
+        else snprintf(countdown, sizeof(countdown), "UTC unavailable");
+        if (strcmp(lv_label_get_text(detail_countdown), countdown))
+            lv_label_set_text(detail_countdown, countdown);
+        if (valid && display.seconds_left > 1) lv_obj_clear_state(detail_type, LV_STATE_DISABLED);
+        else lv_obj_add_state(detail_type, LV_STATE_DISABLED);
+        totp_display_clear(&display);
+        return;
+    }
     for (unsigned i = 0; i < row_count; i++) {
         account_row_t *row = &rows[i];
         if (row->index == SIZE_MAX) continue;
         totp_display_t display;
         totp_result_t result = collection_account_code(row->index, utc, &row->cache, &display);
-        const char *code = result == TOTP_OK ? display.code : "------";
+        char masked[TOTP_CODE_MAX + 1] = {0};
+        memset(masked, '*', row->view.digits == 8 ? 8 : 6);
+        const char *code = masked;
         char countdown[24] = "";
         if (result == TOTP_OK) snprintf(countdown, sizeof(countdown), "%u s", display.seconds_left);
         if (strcmp(row->code, code)) {
@@ -660,6 +807,14 @@ void account_ui_update(int64_t utc)
         }
         totp_display_clear(&display);
     }
+}
+
+void account_ui_keyboard_update(void)
+{
+    bool allowed = !edit_mode && selected_account != SIZE_MAX && detail_code_label &&
+        parent_screen && lv_scr_act() == parent_screen &&
+        app_session_can_show_codes(app_controller_session());
+    keyboard_update(allowed);
 }
 
 void account_ui_scan_update(void) { scan_ui_update(); }

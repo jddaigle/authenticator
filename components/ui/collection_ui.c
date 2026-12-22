@@ -505,6 +505,7 @@ static bool sample_clock(void)
 
 void collection_ui_update(void)
 {
+    account_ui_keyboard_update();
     if (!screen || lv_scr_act() != screen) return;
     bool sampled = sample_clock();
     const app_session_t *session = app_controller_session();
