@@ -171,6 +171,10 @@ crypto self-test button still requires tester interaction.
 - The production bootloader was 29,168 bytes, with 3,600 bytes available
   before the partition table. The factory application partition retained
   approximately 80% free space.
-- Build validation is complete. Board provisioning, the post-encryption
+- The Waveshare board was identified in ROM download mode on Windows COM6.
+  Read-only inspection found an unused key block. A unique HMAC root was
+  provisioned in `BLOCK_KEY0` and readback confirmed the `HMAC_UP` purpose
+  and both read and write protection. No key material was logged.
+- At that check, flash encryption and Secure Boot were off. The encrypted
   update path and end-to-end checks on the encrypted device still require
   hardware validation. See [SECURITY.md](SECURITY.md).
