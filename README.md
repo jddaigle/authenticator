@@ -4,6 +4,8 @@ Hardware bring-up for the **Waveshare ESP32-S3-Touch-LCD-3.5B (Type B)**.
 The firmware runs an offline LVGL hardware validation application. Use a
 test card and keep real credentials off the device.
 
+[English user guide](docs/user-guide.md) · [Guide utilisateur en français](docs/guide-utilisateur.md)
+
 ## Build on Linux or WSL
 
 Validated with Ubuntu 24.04, Git 2.43, Python 3.12, CMake 3.31.10, Ninja
@@ -54,18 +56,41 @@ for source paths.
 ## Flash and verify
 
 Flashing replaces the firmware and partition table. Back up anything
-needed from the board first. Connect its native USB port with a data
-cable. On WSL, pass the USB device through to Linux and check access to
-both the serial port and the USB JTAG interface. Substitute the actual port.
+needed from the board first, and connect its native USB-C port with a data cable.
+
+### Flash from VS Code in WSL through Windows COM6
+
+1. Set up `build-test-root/sdkconfig` using the [test-root build instructions](docs/collection-setup.md#device-identity-and-test-mode).
+   This build is for disposable test cards. If Windows Python is installed but
+   esptool is missing, run `py -m pip install esptool==4.14.0` in Windows PowerShell.
+2. Leave the board connected directly to Windows and close any serial monitor
+   using COM6. If the board is acting as a keyboard or COM6 is absent, hold
+   **BOOT**, briefly press and release **RESET**, then release **BOOT**. With
+   the back of the board facing you and USB-C on the left, the buttons are
+   **PWR**, **RESET**, and **BOOT** from left to right. [Waveshare board diagram](https://docs.waveshare.com/ESP32-S3-Touch-LCD-3.5B#onboard-resources)
+3. Confirm COM6 appears as a USB Serial Device in Windows Device Manager.
+   Keep the device available to Windows for this launch. If Windows assigns
+   a different COM number, change the port argument in [`.vscode/launch.json`](.vscode/launch.json)
+   or run `./tools/flash-windows.sh COM7` from WSL, substituting your port.
+4. Open the repository in a VS Code **WSL** window. Open **Run and Debug**
+   (`Ctrl+Shift+D`), select **Build and flash test firmware (Windows COM6)**,
+   and press **F5** or click the green play button. It builds in WSL and
+   uploads through Windows.
+5. Wait for `Hash of data verified` and `Hard resetting via RTS pin` in the
+   terminal. The board restarts. Open **Settings → System** to check the
+   firmware build timestamp.
+
+### Flash and monitor from Linux
+
+Use this path when Linux owns the serial port. In WSL this requires attaching
+the device to WSL. Substitute the actual port for `/dev/ttyACM0`.
 
 ```bash
 ./tools/idf.sh -p /dev/ttyACM0 flash monitor
 ```
 
-The unlocked account list starts the USB keyboard, which takes over the
-native USB port from USB Serial/JTAG. Reset to return to serial mode before
-flashing again. Exit the monitor with Ctrl+]. If download mode is needed, hold BOOT,
-press and release RESET, then release BOOT. Check the port again.
+Exit the monitor with `Ctrl+]`. If USB keyboard mode has taken over the
+port, use the BOOT and RESET sequence above to restore serial mode before flashing.
 
 ### On-device checks
 
@@ -95,11 +120,11 @@ No eFuses are programmed by this firmware.
 
 ### TOTP accounts
 
-After PIN unlock, select **Scan QR → Manual entry** to provide the issuer, account name
-and Base32 secret, review and confirm. Codes are masked until an account is
-tapped. Tap an account to open a large code view, then tap **Type** to
-send the code over USB or **Close** to return to the masked list. Select
-**Edit** in the toolbar to edit or delete an existing account.
+After PIN unlock, select **Scan QR → Manual entry** to provide the issuer,
+account name and Base32 secret, then review and confirm. Tap an account
+to open its code page, then tap **Type** to send the code over USB or
+**Close** to return to the list. Select **Edit** in the toolbar below the
+accounts to edit or delete an existing account.
 Use **System → Set UTC** in Settings if the account list shows UTC
 unavailable. See [account management](docs/accounts.md) for testing,
 editing, deletion and clock behavior.
@@ -152,7 +177,10 @@ Ctrl+Shift+B builds. **Tasks: Run Task** also offers Flash, Monitor, and
 Flash and monitor. The tasks use IDF port detection. Set `ESPPORT` in the
 environment before opening VS Code if multiple devices are attached.
 
-After flashing the matching build, stop the monitor and use F5 to attach
+For the one-click upload, follow [Flash from VS Code in WSL through Windows COM6](#flash-from-vs-code-in-wsl-through-windows-com6).
+
+After flashing the matching build, stop the monitor, select **Attach
+ESP32-S3 over USB JTAG**, and use F5 to attach
 GDB via OpenOCD's `board/esp32s3-builtin.cfg`. The attach configuration
 does not flash. Set a breakpoint in `try_target` and tap a touch target to test it.
 IntelliSense uses `build/compile_commands.json`.

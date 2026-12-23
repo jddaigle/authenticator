@@ -408,17 +408,24 @@ static void test_write(const app_work_job_t *job, uint64_t attachment)
         return;
     }
 
+    // FIL contains a sector buffer of up to 4 KiB. Keep it off the worker
+    // stack while FatFs and SDMMC call into the driver.
+    FIL *file = heap_caps_malloc(sizeof(*file), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!file) {
+        snapshot->write = ESP_FAIL;
+        return;
+    }
     volume.write_job = job;
     char path[24];
-    FIL file;
     FRESULT opened = FR_EXIST;
     for (unsigned i = 0; i < 100 && opened == FR_EXIST; i++) {
         snprintf(path, sizeof(path), "%sDIAG%02u.TMP", volume.root, i);
-        opened = f_open(&file, path, FA_WRITE | FA_CREATE_NEW);
+        opened = f_open(file, path, FA_WRITE | FA_CREATE_NEW);
     }
     if (opened != FR_OK) {
         snapshot->write = opened == FR_WRITE_PROTECTED ? ESP_ERR_NOT_ALLOWED : ESP_FAIL;
         volume.write_job = NULL;
+        free(file);
         return;
     }
 
@@ -428,23 +435,24 @@ static void test_write(const app_work_job_t *job, uint64_t attachment)
         pattern[i] = (uint8_t)(i ^ (i >> 8) ^ 0x5a);
     }
     UINT count;
-    const FRESULT write_result = f_write(&file, pattern, sizeof(pattern), &count);
-    bool written = write_result == FR_OK && count == sizeof(pattern) && f_sync(&file) == FR_OK;
-    written = f_close(&file) == FR_OK && written;
+    const FRESULT write_result = f_write(file, pattern, sizeof(pattern), &count);
+    bool written = write_result == FR_OK && count == sizeof(pattern) && f_sync(file) == FR_OK;
+    written = f_close(file) == FR_OK && written;
     snapshot->write = written ? ESP_OK : ESP_FAIL;
     if (written && app_workers_job_is_current(job)) {
         snapshot->read = ESP_FAIL;
-        if (f_open(&file, path, FA_READ) == FR_OK) {
-            bool verified = f_size(&file) == sizeof(pattern) &&
-                            f_read(&file, observed, sizeof(observed), &count) == FR_OK &&
+        if (f_open(file, path, FA_READ) == FR_OK) {
+            bool verified = f_size(file) == sizeof(pattern) &&
+                            f_read(file, observed, sizeof(observed), &count) == FR_OK &&
                             count == sizeof(observed) && memcmp(pattern, observed, count) == 0;
-            if (f_close(&file) == FR_OK && verified) {
+            if (f_close(file) == FR_OK && verified) {
                 snapshot->read = ESP_OK;
             }
         }
     }
     snapshot->cleanup = f_unlink(path) == FR_OK ? ESP_OK : ESP_FAIL;
     volume.write_job = NULL;
+    free(file);
     if (!volume.io_failed && app_workers_job_is_current(job)) {
         inspect_filesystem(job);
     }

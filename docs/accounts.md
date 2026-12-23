@@ -2,10 +2,10 @@
 
 The authenticator now opens the account list after a verified PIN unlock or
 initial collection creation. One FAT32 card contains one encrypted collection
-with up to 256 accounts. The list displays issuer, account name, masked code
-and seconds remaining. Accounts appear in two landscape columns in a single
-continuous list. The toolbar scrolls with the cards. The UI reuses up to
-eight cards as the list scrolls, keeping memory requirements bounded for the full
+with up to 256 accounts. A centered title shows the vault name above the
+scrolling list. Account cards display issuer, account name and seconds
+remaining in two compact landscape columns. The toolbar sits below the last
+account. The UI reuses up to ten cards as the list scrolls, keeping memory requirements bounded for the full
 256-account collection. Long names remain accessible by opening the account.
 
 ## Add and edit
@@ -36,7 +36,7 @@ In normal mode, tap any part of an account card to open a dedicated code
 page with its issuer, account name, current TOTP code and countdown.
 The page displays the current code through rollover. Tap **Type** to send
 the six or eight digits into the focused field on the USB host, or **Close**
-to return to the masked list. Opening the page never sends keyboard input.
+to return to the account list. Opening the page never sends keyboard input.
 No Enter key is sent. Edit mode opens the editor instead and never queues
 keyboard input. A disconnected host still permits viewing the code.
 
@@ -68,7 +68,7 @@ The queue and temporary display buffers are cleared on cancellation.
    With at least two seconds remaining, tap **Type** and verify the digits
    match the displayed code without Enter.
 3. Verify the code and countdown update at rollover. Tap **Close** and
-   verify the list remains masked. Tap **Edit**, select the same account
+   verify the list displays only account metadata and countdowns. Tap **Edit**, select the same account
    and confirm its editor opens without typing. Tap **Done** and repeat.
 4. Test six- and eight-digit accounts, repeated digits, lock, removal and
    invalid RTC. Reset the board before reflashing through USB Serial/JTAG.
@@ -135,8 +135,9 @@ key provisioning is completed. Do not enter live account secrets in that build.
    verify account management still works. On a test card, interrupt a save
    and verify that the firmware never reports an unverified commit as success.
 8. Add the eight public QR fixtures, scroll past the sixth account and back
-   to the top, and verify that names, live codes and edit actions match each
-   account. Check that the toolbar scrolls out of view and returns at the top.
+   to the top, and verify that names, countdowns and edit actions match each
+   account. Check that the vault title stays visible and that the toolbar
+   is reachable below the final account.
 
 Run `./tools/test-vault.sh` for account model add/edit/delete, duplicate and
 malformed input rejection, explicit secret replacement, stable IDs, encrypted

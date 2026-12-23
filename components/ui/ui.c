@@ -28,7 +28,6 @@ static lv_obj_t *clock_label;
 static lv_obj_t *persistence_label;
 static lv_obj_t *battery_label;
 static lv_obj_t *sd_label;
-static lv_obj_t *sd_scan_button;
 static lv_obj_t *sd_test_button;
 static lv_obj_t *vault_test_button;
 static lv_obj_t *clock_entry;
@@ -44,12 +43,9 @@ static lv_obj_t *add_label(lv_obj_t *parent, const char *text)
 
 static lv_obj_t *add_button(lv_obj_t *parent, const char *text, lv_event_cb_t event, void *context)
 {
-    lv_obj_t *button = lv_btn_create(parent);
-    lv_obj_set_size(button, LV_PCT(100), 39);
-    lv_obj_t *caption = lv_label_create(button);
-    lv_label_set_text(caption, text);
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(button, event, LV_EVENT_CLICKED, context);
+    lv_obj_t *button = ui_button(parent, text, event, context);
+    lv_obj_set_height(button, 39);
+    ui_primary(button);
     return button;
 }
 
@@ -241,30 +237,40 @@ static void clock_submit(lv_event_t *event)
     close_clock_editor(event);
 }
 
+static void clock_digit_clicked(lv_event_t *event)
+{
+    unsigned digit = (unsigned)(uintptr_t)lv_event_get_user_data(event);
+    if (digit == UI_NUMPAD_BACKSPACE) lv_textarea_del_char(clock_entry);
+    else lv_textarea_add_char(clock_entry, '0' + digit);
+    lv_label_set_text(clock_message, "");
+}
+
 static void open_clock_editor(lv_event_t *event)
 {
+    (void)event;
     lv_obj_t *screen = lv_obj_create(NULL);
     lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_pad_all(screen, 10, 0);
+    lv_obj_set_style_pad_hor(screen, 12, 0);
+    lv_obj_set_style_pad_ver(screen, 0, 0);
     lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_PCT(100), 8);
-    lv_obj_t *form = ui_flow(body, LV_FLEX_FLOW_COLUMN, 202, LV_PCT(100), 7);
+    lv_obj_t *form = ui_flow(body, LV_FLEX_FLOW_COLUMN, 148, LV_PCT(100), 7);
+    lv_obj_set_style_pad_ver(form, 12, 0);
     lv_obj_add_flag(form, LV_OBJ_FLAG_SCROLLABLE);
 
     add_label(form, "Set UTC\nYYYYMMDDhhmmss");
     clock_entry = lv_textarea_create(form);
     lv_obj_set_width(clock_entry, LV_PCT(100));
+    lv_obj_set_style_pad_left(clock_entry, 6, 0);
+    lv_obj_set_style_pad_right(clock_entry, 6, 0);
     lv_textarea_set_one_line(clock_entry, true);
     lv_textarea_set_accepted_chars(clock_entry, "0123456789");
     lv_textarea_set_max_length(clock_entry, 14);
     lv_textarea_set_placeholder_text(clock_entry, "YYYYMMDDhhmmss");
     clock_message = add_label(form, "");
-    add_button(form, "Save UTC and checkpoint", clock_submit, NULL);
-    add_button(form, "Cancel", close_clock_editor, NULL);
+    add_button(form, "Save UTC", clock_submit, NULL);
+    ui_button(form, "Cancel", close_clock_editor, NULL);
 
-    lv_obj_t *keyboard = lv_keyboard_create(body);
-    lv_obj_set_size(keyboard, 250, LV_PCT(100));
-    lv_keyboard_set_mode(keyboard, LV_KEYBOARD_MODE_NUMBER);
-    lv_keyboard_set_textarea(keyboard, clock_entry);
+    ui_numeric_keypad(body, clock_digit_clicked);
     lv_obj_add_event_cb(clock_entry, clock_submit, LV_EVENT_READY, NULL);
     lv_obj_add_event_cb(clock_entry, close_clock_editor, LV_EVENT_CANCEL, NULL);
     lv_scr_load(screen);
@@ -360,9 +366,9 @@ static void show_sd_snapshot(void)
     const storage_sd_snapshot_t card = storage_sd_snapshot();
     const bool writable = card.state == STORAGE_SD_READY && card.error == ESP_OK &&
                           !card.read_only && card.free_bytes > 0;
-    set_enabled(sd_scan_button, !card.busy);
-    set_enabled(sd_test_button, !card.busy && writable);
-    set_enabled(vault_test_button, !card.busy && writable);
+    const bool test_available = writable && !storage_sd_test_pending();
+    set_enabled(sd_test_button, test_available);
+    set_enabled(vault_test_button, test_available);
 
     char line[460];
     if (card.state == STORAGE_SD_READY) {
@@ -497,7 +503,7 @@ void ui_show_diagnostics(void)
 {
 #if LV_USE_THEME_DEFAULT
     lv_disp_t *display = lv_disp_get_default();
-    lv_theme_t *theme = lv_theme_default_init(display, lv_color_hex(0x58731D),
+    lv_theme_t *theme = lv_theme_default_init(display, lv_color_hex(UI_ACCENT_GREEN),
                                                lv_color_hex(0x343B44), true, LV_FONT_DEFAULT);
     lv_disp_set_theme(display, theme);
 #endif
@@ -547,7 +553,7 @@ void ui_show_diagnostics(void)
     add_button(sys_tab, "Save RTC checkpoint", checkpoint_clicked, NULL);
 
     sd_label = add_label(sd_tab, "");
-    sd_scan_button = add_button(sd_tab, "Check card", sd_clicked, NULL);
+    add_button(sd_tab, "Check card", sd_clicked, NULL);
     sd_test_button = add_button(sd_tab, "Run write and read test", sd_clicked, sd_tab);
     vault_test_button = add_button(sd_tab, "Run vault transaction test", vault_test_clicked, NULL);
     add_label(sd_tab, "Use a test card. Wait for the result\nbefore removing it.");

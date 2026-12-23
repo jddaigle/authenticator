@@ -1,5 +1,8 @@
 #pragma once
 #include "lvgl.h"
+#include <stdint.h>
+
+enum { UI_ACCENT_GREEN = 0xB5F52B, UI_NUMPAD_WIDTH = 300, UI_NUMPAD_BACKSPACE = 10 };
 
 // Transparent layout containers keep scrolling on the screen itself.
 static inline lv_obj_t *ui_flow(lv_obj_t *parent, lv_flex_flow_t flow,
@@ -24,7 +27,7 @@ static inline lv_obj_t *ui_button(lv_obj_t *parent, const char *text, lv_event_c
     lv_obj_set_style_bg_color(object, lv_color_hex(0x252B32), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(object, lv_color_hex(0x343B44), LV_STATE_PRESSED);
     lv_obj_set_style_border_color(object, lv_color_hex(0x343B44), LV_STATE_DEFAULT);
-    lv_obj_set_style_border_color(object, lv_color_hex(0xB5F52B), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(object, lv_color_hex(UI_ACCENT_GREEN), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(object, 1, 0);
     lv_obj_set_style_shadow_width(object, 0, 0);
     lv_obj_set_style_radius(object, 7, 0);
@@ -39,8 +42,30 @@ static inline lv_obj_t *ui_button(lv_obj_t *parent, const char *text, lv_event_c
 
 static inline void ui_primary(lv_obj_t *object)
 {
-    lv_obj_set_style_bg_color(object, lv_color_hex(0xB5F52B), LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(object, lv_color_hex(UI_ACCENT_GREEN), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(object, lv_color_hex(0x9DD520), LV_STATE_PRESSED);
     lv_obj_set_style_border_width(object, 0, 0);
     lv_obj_set_style_text_color(lv_obj_get_child(object, 0), lv_color_hex(0x101216), 0);
+}
+
+static inline void ui_numeric_keypad(lv_obj_t *parent, lv_event_cb_t clicked)
+{
+    static const char *const captions[] = {
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", LV_SYMBOL_BACKSPACE,
+    };
+    static const unsigned digits[][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {0, UI_NUMPAD_BACKSPACE}};
+    lv_obj_t *keys = ui_flow(parent, LV_FLEX_FLOW_COLUMN, UI_NUMPAD_WIDTH, LV_PCT(100), 6);
+    for (unsigned row = 0; row < 4; row++) {
+        lv_obj_t *line = ui_flow(keys, LV_FLEX_FLOW_ROW, LV_PCT(100), 0, 6);
+        lv_obj_set_flex_grow(line, 1);
+        unsigned columns = row == 3 ? 2 : 3;
+        for (unsigned column = 0; column < columns; column++) {
+            unsigned digit = digits[row][column];
+            lv_obj_t *key = ui_button(line, captions[digit], clicked, (void *)(uintptr_t)digit);
+            lv_obj_set_size(key, digit == 0 ? 198 : 96, LV_PCT(100));
+#if LV_FONT_MONTSERRAT_20
+            lv_obj_set_style_text_font(lv_obj_get_child(key, 0), &lv_font_montserrat_20, 0);
+#endif
+        }
+    }
 }

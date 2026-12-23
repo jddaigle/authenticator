@@ -41,6 +41,9 @@ int main(void)
     assert(collection_records_change(original, SIZE_MAX, &draft, original->items[0].id, false, &added) == ACCOUNT_CHANGE_INVALID);
     assert(collection_records_change(original, SIZE_MAX, &draft, id, false, &added) == ACCOUNT_CHANGE_OK);
     assert(original->count == 1 && added->count == 2 && !memcmp(added->items[1].id, id, sizeof(id)));
+    assert(collection_account_duplicate_index(added, SIZE_MAX, &original->items[0].account) == 0);
+    assert(collection_account_duplicate_index(added, SIZE_MAX, &draft) == 1);
+    assert(collection_account_duplicate_index(added, 1, &draft) == SIZE_MAX);
     assert(!memcmp(&original->items[0], &added->items[0], sizeof(vault_account_t)));
 
     app_session_t session;

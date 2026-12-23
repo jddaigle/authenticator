@@ -18,6 +18,13 @@ static storage_sd_snapshot_t display = {
 static sd_presence_t presence;
 static uint64_t next_poll_ms;
 static bool reinitialize;
+static bool refresh_requested;
+static struct {
+    uint64_t attachment;
+    app_epoch_t epoch;
+    bool vault;
+    bool started;
+} test;
 
 static uint64_t time_ms(void)
 {
@@ -165,10 +172,30 @@ void storage_sd_update(void)
                 reinitialize = true;
             }
         }
+        if (work.kind == APP_WORK_STORAGE_DIAGNOSTIC_WRITE) {
+            test.attachment = 0;
+            display.vault_test_running = false;
+        }
         app_workers_clear(&work, sizeof(work));
     }
 
-    if (now >= next_poll_ms && request_work(APP_WORK_STORAGE_DIAGNOSTIC_READ, false, false)) {
+    if (test.attachment) {
+        if (test.attachment != presence.attachment ||
+            !app_epoch_equal(test.epoch, app_controller_session()->epoch)) {
+            test.attachment = 0;
+            display.vault_test_running = false;
+        } else if (!test.started && request_work(APP_WORK_STORAGE_DIAGNOSTIC_WRITE, false, test.vault)) {
+            test.started = true;
+            if (test.vault) {
+                display.vault_test_running = true;
+                display.vault_test_done = false;
+            }
+        }
+    }
+
+    if ((refresh_requested || now >= next_poll_ms) &&
+        request_work(APP_WORK_STORAGE_DIAGNOSTIC_READ, refresh_requested, false)) {
+        refresh_requested = false;
         next_poll_ms = now + (presence.attachment ? SD_PRESENT_POLL_MS : SD_ABSENT_POLL_MS);
     }
 }
@@ -181,36 +208,38 @@ storage_sd_snapshot_t storage_sd_snapshot(void)
     return snapshot;
 }
 
-esp_err_t storage_sd_start(bool write_test)
+bool storage_sd_test_pending(void) { return test.attachment != 0; }
+
+static esp_err_t queue_test(bool vault)
 {
-    if (write_test && (display.state != STORAGE_SD_READY || display.error != ESP_OK ||
-                       display.attachment == 0 || sd_presence_expired(&presence, time_ms()))) {
+    if (display.state != STORAGE_SD_READY || display.error != ESP_OK ||
+        display.attachment == 0 || display.attachment != presence.attachment ||
+        sd_presence_expired(&presence, time_ms()) || storage_sd_test_pending()) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (write_test && display.read_only) {
+    if (display.read_only) {
         return ESP_ERR_NOT_ALLOWED;
     }
-    if (write_test && display.free_bytes == 0) {
+    if (display.free_bytes == 0) {
         return ESP_ERR_NO_MEM;
     }
-    app_work_kind_t kind = write_test ? APP_WORK_STORAGE_DIAGNOSTIC_WRITE :
-                                      APP_WORK_STORAGE_DIAGNOSTIC_READ;
-    if (!request_work(kind, !write_test, false)) {
-        return ESP_ERR_INVALID_STATE;
-    }
+    test.attachment = display.attachment;
+    test.epoch = app_controller_session()->epoch;
+    test.vault = vault;
+    test.started = false;
+    return ESP_OK;
+}
+
+esp_err_t storage_sd_start(bool write_test)
+{
+    if (write_test) return queue_test(false);
+    refresh_requested = true;
     return ESP_OK;
 }
 
 esp_err_t storage_vault_test_start(void)
 {
-    if (display.state != STORAGE_SD_READY || display.error != ESP_OK || !display.attachment ||
-        sd_presence_expired(&presence, time_ms())) return ESP_ERR_INVALID_STATE;
-    if (display.read_only) return ESP_ERR_NOT_ALLOWED;
-    if (!display.free_bytes) return ESP_ERR_NO_MEM;
-    if (!request_work(APP_WORK_STORAGE_DIAGNOSTIC_WRITE, false, true)) return ESP_ERR_INVALID_STATE;
-    display.vault_test_running = true;
-    display.vault_test_done = false;
-    return ESP_OK;
+    return queue_test(true);
 }
 
 void storage_sd_retry_mount(void)

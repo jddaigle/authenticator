@@ -35,6 +35,7 @@ bool collection_root_available(void);
 bool collection_retry_available(void);
 bool collection_test_mode(void);
 bool collection_read_pending(void);
+bool collection_waiting(void);
 collection_result_t collection_last_result(void);
 unsigned collection_account_count(void);
 bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name);
@@ -52,6 +53,7 @@ typedef struct {
 // Main task only. No secret bytes are exposed to UI.
 bool collection_name(char out[TOTP_FIELD_MAX + 1]);
 bool collection_account_view(size_t index, collection_account_view_t *view);
+bool collection_duplicate_scan_view(collection_account_view_t *view);
 bool collection_draft_view(collection_account_view_t *view);
 totp_result_t collection_account_code(size_t index, int64_t utc, totp_cache_t *cache, totp_display_t *display);
 bool collection_account_prepare(size_t index, totp_text_t issuer, totp_text_t account,

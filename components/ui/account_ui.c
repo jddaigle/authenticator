@@ -14,10 +14,10 @@
 enum {
     ACCOUNT_COLUMNS = 2,
     ACCOUNT_CARD_WIDTH = 225,
-    ACCOUNT_CARD_HEIGHT = 96,
+    ACCOUNT_CARD_HEIGHT = 72,
     ACCOUNT_GAP = 6,
     ACCOUNT_ROW_HEIGHT = ACCOUNT_CARD_HEIGHT + ACCOUNT_GAP,
-    VISIBLE_CARDS = 8,
+    VISIBLE_CARDS = 10,
     SECRET_CHARS = (TOTP_SECRET_MAX * 8 + 4) / 5,
 };
 
@@ -27,12 +27,10 @@ _Static_assert(((VAULT_MAX_ACCOUNTS + ACCOUNT_COLUMNS - 1) / ACCOUNT_COLUMNS) * 
 typedef struct {
     size_t index;
     collection_account_view_t view;
-    char code[TOTP_CODE_MAX + 1];
     char countdown[24];
     lv_obj_t *card;
     lv_obj_t *issuer_label;
     lv_obj_t *account_label;
-    lv_obj_t *code_label;
     lv_obj_t *count_label;
     totp_cache_t cache;
 } account_row_t;
@@ -58,7 +56,7 @@ static totp_cache_t detail_cache;
 static char detail_code[TOTP_CODE_MAX + 1];
 static lv_obj_t *detail_code_label, *detail_countdown, *detail_type;
 static bool scan_qvga;
-static char name[TOTP_FIELD_MAX + 1];
+static char vault_title[sizeof("Vault: ") + TOTP_FIELD_MAX];
 static collection_account_view_t confirmation;
 static lv_obj_t *parent_screen, *issuer_input, *account_input, *period_input, *keyboard;
 static lv_obj_t *algorithm_input, *digits_input, *status, *secret_count;
@@ -112,7 +110,7 @@ LV_FONT_DECLARE(account_name_font);
 static void style_issuer(lv_obj_t *object)
 {
     lv_obj_set_style_text_font(object, &account_name_font, 0);
-    lv_obj_set_style_text_color(object, lv_color_hex(0xB5F52B), 0);
+    lv_obj_set_style_text_color(object, lv_color_hex(UI_ACCENT_GREEN), 0);
 }
 
 
@@ -145,12 +143,10 @@ static void clear_display(void)
     for (unsigned i = 0; i < row_count; i++) {
         totp_cache_clear(&rows[i].cache);
         vault_crypto_clear(&rows[i].view, sizeof(rows[i].view));
-        vault_crypto_clear(rows[i].code, sizeof(rows[i].code));
         vault_crypto_clear(rows[i].countdown, sizeof(rows[i].countdown));
-        if (rows[i].code_label) lv_obj_invalidate(rows[i].code_label);
         if (rows[i].count_label) lv_obj_invalidate(rows[i].count_label);
     }
-    vault_crypto_clear(name, sizeof(name));
+    vault_crypto_clear(vault_title, sizeof(vault_title));
     vault_crypto_clear(&confirmation, sizeof(confirmation));
     if (parent_screen) lv_obj_invalidate(parent_screen);
 }
@@ -201,7 +197,7 @@ static const char *error_text(void)
     case COLLECTION_RESULT_DUPLICATE: return "Account already exists.";
     case COLLECTION_RESULT_INVALID_ACCOUNT: return "Check the account name, Base32 secret and period.";
     case COLLECTION_RESULT_CAPACITY: return "Collection or memory capacity reached.";
-    case COLLECTION_RESULT_BUSY: return "Worker busy. Try again.";
+    case COLLECTION_RESULT_BUSY: return "Camera is finishing. Try again in a moment.";
     case COLLECTION_RESULT_CAMERA: return "Camera unavailable. Enter the account manually or try QVGA.";
     case COLLECTION_RESULT_FULL: return "MicroSD full.";
     case COLLECTION_RESULT_READ_ONLY: return "MicroSD is read-only.";
@@ -304,7 +300,7 @@ static void account_code_view(void)
 #endif
     detail_countdown = label(code_area, "", false);
     lv_obj_set_style_text_align(detail_countdown, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_color(detail_countdown, lv_color_hex(0xB5F52B), 0);
+    lv_obj_set_style_text_color(detail_countdown, lv_color_hex(UI_ACCENT_GREEN), 0);
     status = label(code_area, "", false);
     lv_obj_set_style_text_align(status, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 52, 8);
@@ -340,7 +336,6 @@ static void update_visible_accounts(void)
         changed = true;
         totp_cache_clear(&row->cache);
         vault_crypto_clear(&row->view, sizeof(row->view));
-        vault_crypto_clear(row->code, sizeof(row->code));
         vault_crypto_clear(row->countdown, sizeof(row->countdown));
         row->index = SIZE_MAX;
         if (index == SIZE_MAX || !collection_account_view(index, &row->view)) {
@@ -364,14 +359,8 @@ static void account_scrolled(lv_event_t *event)
     if (account_scroll && lv_event_get_target(event) == account_scroll) update_visible_accounts();
 }
 
-static void account_list(lv_event_cb_t settings_clicked)
+static void account_toolbar(lv_event_cb_t settings_clicked, unsigned count)
 {
-    unsigned count = collection_account_count();
-    account_scroll = ui_flow(parent_screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 6);
-    lv_obj_set_flex_grow(account_scroll, 1);
-    lv_obj_add_flag(account_scroll, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_scroll_dir(account_scroll, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(account_scroll, LV_SCROLLBAR_MODE_OFF);
     lv_obj_t *actions = ui_flow(account_scroll, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
     lv_obj_t *settings = ui_button(actions, LV_SYMBOL_SETTINGS " Settings", settings_clicked, NULL);
     lv_obj_set_width(settings, 119);
@@ -386,7 +375,25 @@ static void account_list(lv_event_cb_t settings_clicked)
     ui_primary(scan);
     button_icon(scan, &qr_icon, lv_color_hex(0x101216));
     if (count >= VAULT_MAX_ACCOUNTS) lv_obj_add_state(scan, LV_STATE_DISABLED);
-    if (collection_name(name)) label(account_scroll, name, true);
+}
+
+static void account_list(lv_event_cb_t settings_clicked)
+{
+    unsigned count = collection_account_count();
+    static const char prefix[] = "Vault: ";
+    if (collection_name(vault_title + sizeof(prefix) - 1)) {
+        memcpy(vault_title, prefix, sizeof(prefix) - 1);
+        lv_obj_t *title = label(parent_screen, vault_title, true);
+        style_issuer(title);
+        lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_height(title, 21);
+        lv_label_set_long_mode(title, LV_LABEL_LONG_CLIP);
+    }
+    account_scroll = ui_flow(parent_screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 6);
+    lv_obj_set_flex_grow(account_scroll, 1);
+    lv_obj_add_flag(account_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scroll_dir(account_scroll, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(account_scroll, LV_SCROLLBAR_MODE_OFF);
     status = label(account_scroll, "", false);
     if (!edit_mode && !keyboard_start()) lv_label_set_text(status, "USB keyboard unavailable.");
     if (!app_controller_session()->clock_trusted)
@@ -394,6 +401,7 @@ static void account_list(lv_event_cb_t settings_clicked)
     if (!count) {
         scroll_position = 0;
         label(account_scroll, "No accounts. Scan a TOTP QR to get started.", false);
+        account_toolbar(settings_clicked, count);
         return;
     }
     lv_obj_t *cards = account_cards = lv_obj_create(account_scroll);
@@ -411,7 +419,7 @@ static void account_list(lv_event_cb_t settings_clicked)
         lv_obj_set_size(card, ACCOUNT_CARD_WIDTH, ACCOUNT_CARD_HEIGHT);
         lv_obj_set_style_bg_color(card, lv_color_hex(0x1D2127), 0);
         lv_obj_set_style_pad_all(card, 6, 0);
-        lv_obj_set_style_pad_row(card, 3, 0);
+        lv_obj_set_style_pad_row(card, 2, 0);
         lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
         lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLL_CHAIN_VER | LV_OBJ_FLAG_HIDDEN);
@@ -423,22 +431,14 @@ static void account_list(lv_event_cb_t settings_clicked)
         lv_label_set_long_mode(row->issuer_label, LV_LABEL_LONG_CLIP);
         row->account_label = label(card, row->view.account, true);
         lv_obj_clear_flag(row->account_label, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_height(row->account_label, 28);
-        lv_obj_t *code_row = ui_flow(card, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 4);
-        lv_obj_clear_flag(code_row, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_flex_align(code_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        row->code_label = label(code_row, row->code, true);
-        lv_obj_set_width(row->code_label, LV_PCT(67));
-        lv_obj_clear_flag(row->code_label, LV_OBJ_FLAG_CLICKABLE);
-#if LV_FONT_MONTSERRAT_20
-        lv_obj_set_style_text_font(row->code_label, &lv_font_montserrat_20, 0);
-#endif
-        row->count_label = label(code_row, row->countdown, true);
+        lv_obj_set_height(row->account_label, 18);
+        lv_label_set_long_mode(row->account_label, LV_LABEL_LONG_CLIP);
+        row->count_label = label(card, row->countdown, true);
         lv_obj_clear_flag(row->count_label, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_width(row->count_label, LV_PCT(29));
         lv_obj_set_style_text_align(row->count_label, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_style_text_color(row->count_label, lv_color_hex(0xB5F52B), 0);
+        lv_obj_set_style_text_color(row->count_label, lv_color_hex(UI_ACCENT_GREEN), 0);
     }
+    account_toolbar(settings_clicked, count);
     lv_obj_update_layout(parent_screen);
     lv_obj_scroll_to_y(account_scroll, scroll_position, LV_ANIM_OFF);
     update_visible_accounts();
@@ -585,7 +585,10 @@ static void duplicate_account(void)
     lv_obj_set_style_text_font(title, &lv_font_montserrat_20, 0);
 #endif
     lv_obj_set_style_text_color(title, lv_color_hex(0xFF827D), 0);
-    label(parent_screen, "This issuer and account name are already in your collection.", false);
+    if (collection_duplicate_scan_view(&confirmation)) {
+        if (confirmation.issuer[0]) style_issuer(label(parent_screen, confirmation.issuer, true));
+        label(parent_screen, confirmation.account, true);
+    }
     lv_obj_t *actions = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 52, 8);
     lv_obj_t *retry = ui_button(actions, "Scan again", scan_clicked, (void *)(uintptr_t)scan_qvga);
     lv_obj_set_size(retry, LV_PCT(48), 52);
@@ -768,9 +771,7 @@ void account_ui_update(int64_t utc)
     if (detail_code_label) {
         totp_display_t display;
         bool valid = collection_account_code(selected_account, utc, &detail_cache, &display) == TOTP_OK;
-        char masked[TOTP_CODE_MAX + 1] = {0};
-        memset(masked, '*', confirmation.digits == 8 ? 8 : 6);
-        const char *code = valid ? display.code : masked;
+        const char *code = valid ? display.code : "";
         if (strcmp(detail_code, code)) {
             vault_crypto_clear(detail_code, sizeof(detail_code));
             memcpy(detail_code, code, strlen(code) + 1);
@@ -791,16 +792,8 @@ void account_ui_update(int64_t utc)
         if (row->index == SIZE_MAX) continue;
         totp_display_t display;
         totp_result_t result = collection_account_code(row->index, utc, &row->cache, &display);
-        char masked[TOTP_CODE_MAX + 1] = {0};
-        memset(masked, '*', row->view.digits == 8 ? 8 : 6);
-        const char *code = masked;
         char countdown[24] = "";
         if (result == TOTP_OK) snprintf(countdown, sizeof(countdown), "%u s", display.seconds_left);
-        if (strcmp(row->code, code)) {
-            vault_crypto_clear(row->code, sizeof(row->code));
-            memcpy(row->code, code, strlen(code) + 1);
-            lv_label_set_text_static(row->code_label, row->code);
-        }
         if (strcmp(row->countdown, countdown)) {
             snprintf(row->countdown, sizeof(row->countdown), "%s", countdown);
             lv_label_set_text_static(row->count_label, row->countdown);

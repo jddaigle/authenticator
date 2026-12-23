@@ -2,6 +2,13 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Build and flash test firmware (Windows COM6)",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "command": "./tools/flash-windows.sh COM6"
+    },
+    {
       "name": "Attach ESP32-S3 over USB JTAG",
       "type": "gdbtarget",
       "request": "attach",

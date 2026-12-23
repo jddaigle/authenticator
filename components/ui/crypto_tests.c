@@ -1,4 +1,5 @@
 #include "crypto_tests.h"
+#include "landscape_layout.h"
 #include "app_workers.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -52,12 +53,9 @@ static void start_test(lv_event_t *event)
 
 void crypto_tests_add(lv_obj_t *page)
 {
-    button = lv_btn_create(page);
-    lv_obj_set_size(button, LV_PCT(100), 42);
-    lv_obj_t *caption = lv_label_create(button);
-    lv_label_set_text(caption, "Crypto self-test");
-    lv_obj_center(caption);
-    lv_obj_add_event_cb(button, start_test, LV_EVENT_CLICKED, NULL);
+    button = ui_button(page, "Crypto self-test", start_test, NULL);
+    lv_obj_set_height(button, 42);
+    ui_primary(button);
     status = lv_label_create(page);
     lv_obj_set_width(status, LV_PCT(100));
     lv_label_set_text(status, "Public fixtures only. No eFuse writes.");

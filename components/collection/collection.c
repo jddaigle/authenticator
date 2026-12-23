@@ -60,9 +60,42 @@ static uint8_t recovery_id[VAULT_ID_BYTES];
 static collection_records_t *records;
 static totp_account_t draft;
 static size_t draft_index = SIZE_MAX;
+static size_t duplicate_scan_index = SIZE_MAX;
 static bool draft_valid;
 static collection_result_t last_result;
 static uint64_t observed_card_epoch;
+
+typedef enum { WAIT_NONE, WAIT_LOGIN, WAIT_PREPARE, WAIT_ACKNOWLEDGE, WAIT_SAVE, WAIT_DELETE } waiting_action_t;
+static struct {
+    waiting_action_t action;
+    app_epoch_t epoch;
+    app_state_t state;
+    uint64_t attachment;
+    size_t index;
+    uint8_t pin[VAULT_PIN_BYTES];
+    char name[TOTP_FIELD_MAX + 1];
+} waiting;
+
+static bool kdf_busy(void)
+{
+    return app_workers_pending(APP_WORK_KDF) || app_workers_pending(APP_WORK_KDF_DIAGNOSTIC);
+}
+
+static bool wait_for_worker(waiting_action_t action, uint64_t attachment, size_t index,
+                            const uint8_t *pin, const char *name)
+{
+    if (waiting.action != WAIT_NONE) return false;
+    const app_session_t *session = app_controller_session();
+    waiting.action = action;
+    waiting.epoch = session->epoch;
+    waiting.state = session->state;
+    waiting.attachment = attachment;
+    waiting.index = index;
+    if (pin) memcpy(waiting.pin, pin, sizeof(waiting.pin));
+    if (name) memcpy(waiting.name, name, strlen(name) + 1);
+    last_result = COLLECTION_RESULT_NONE;
+    return true;
+}
 
 static void release_data(uint8_t *data, size_t length)
 {
@@ -176,11 +209,13 @@ void collection_cleanup(app_effects_t effects, void *context)
 {
     (void)context;
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
+        vault_crypto_clear(&waiting, sizeof(waiting));
         scanner_clear_preview();
         clear_scan_transfer();
         totp_account_clear(&draft);
         draft_valid = false;
         draft_index = SIZE_MAX;
+        duplicate_scan_index = SIZE_MAX;
     }
     if (effects & APP_EFFECT_CLEAR_SESSION) {
         read_pending = false;
@@ -197,6 +232,7 @@ bool collection_root_available(void) { return identity.available; }
 bool collection_retry_available(void) { return retry_ready; }
 bool collection_test_mode(void) { return identity.test_mode; }
 bool collection_read_pending(void) { return read_pending; }
+bool collection_waiting(void) { return waiting.action != WAIT_NONE; }
 collection_result_t collection_last_result(void) { return last_result; }
 unsigned collection_account_count(void)
 {
@@ -234,6 +270,12 @@ bool collection_account_view(size_t index, collection_account_view_t *view)
     if (!records_available() || index >= records->count) return false;
     public_view(&records->items[index].account, view);
     return true;
+}
+
+bool collection_duplicate_scan_view(collection_account_view_t *view)
+{
+    return app_controller_session()->state == APP_STATE_MANUAL_ACCOUNT &&
+        last_result == COLLECTION_RESULT_DUPLICATE && collection_account_view(duplicate_scan_index, view);
 }
 
 bool collection_draft_view(collection_account_view_t *view)
@@ -588,8 +630,7 @@ static bool save_change(size_t index, bool remove)
         return false;
     }
     if (card.busy) {
-        last_result = COLLECTION_RESULT_BUSY;
-        return false;
+        return wait_for_worker(remove ? WAIT_DELETE : WAIT_SAVE, card.attachment, index, NULL, NULL);
     }
     uint8_t id[VAULT_ID_BYTES] = {0};
     if (index == SIZE_MAX && vault_random(vault_esp_random, NULL, id, sizeof(id)) != VAULT_CRYPTO_OK) {
@@ -602,7 +643,7 @@ static bool save_change(size_t index, bool remove)
     if (changed != ACCOUNT_CHANGE_OK) return false;
     if (!put_edit(next)) {
         collection_records_free(next);
-        last_result = COLLECTION_RESULT_BUSY;
+        last_result = COLLECTION_RESULT_STORAGE;
         return false;
     }
     save_request_t request = {.attachment = card.attachment};
@@ -655,10 +696,6 @@ bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name)
         return false;
     }
     if (app_controller_session()->state != APP_STATE_CONFIRM_PIN || !pin || !name) return false;
-    if (app_workers_pending(APP_WORK_KDF) || app_workers_pending(APP_WORK_KDF_DIAGNOSTIC)) {
-        last_result = COLLECTION_RESULT_BUSY;
-        return false;
-    }
     storage_sd_snapshot_t card = storage_sd_snapshot();
     if (card.state != STORAGE_SD_READY || card.error != ESP_OK ||
         card.collection != STORAGE_COLLECTION_EMPTY || !card.attachment || card.read_only) {
@@ -667,6 +704,7 @@ bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name)
     }
     size_t length = strnlen(name, TOTP_FIELD_MAX + 1);
     if (totp_validate_field((totp_text_t){name, length}, true) != TOTP_OK) return false;
+    if (kdf_busy()) return wait_for_worker(WAIT_PREPARE, card.attachment, 0, pin, name);
     prepare_request_t request = {.attachment = card.attachment};
     memcpy(request.pin, pin, sizeof(request.pin));
     memcpy(request.name, name, length);
@@ -689,22 +727,25 @@ bool collection_login(const uint8_t pin[VAULT_PIN_BYTES])
         last_result = COLLECTION_RESULT_STORAGE;
         return false;
     }
+    if (card.busy) return wait_for_worker(WAIT_LOGIN, card.attachment, 0, pin, NULL);
     login_request_t request = {.attachment = card.attachment};
     memcpy(request.pin, pin, sizeof(request.pin));
     read_pending = app_workers_submit(APP_WORK_STORAGE_READ, read_login_worker, &request, sizeof(request));
     vault_crypto_clear(&request, sizeof(request));
-    last_result = read_pending ? COLLECTION_RESULT_NONE : COLLECTION_RESULT_BUSY;
+    last_result = read_pending ? COLLECTION_RESULT_NONE : COLLECTION_RESULT_STORAGE;
     return read_pending;
 }
 
 bool collection_acknowledge(void)
 {
     if (app_controller_session()->state != APP_STATE_SHOW_RECOVERY_ONCE) return false;
-    if (storage_sd_snapshot().busy) {
-        last_result = COLLECTION_RESULT_BUSY;
+    storage_sd_snapshot_t card = storage_sd_snapshot();
+    if (card.state != STORAGE_SD_READY || card.error != ESP_OK || !card.attachment || card.read_only) {
+        last_result = card.read_only ? COLLECTION_RESULT_READ_ONLY : COLLECTION_RESULT_STORAGE;
         return false;
     }
-    save_request_t request = {.attachment = storage_sd_snapshot().attachment};
+    if (card.busy) return wait_for_worker(WAIT_ACKNOWLEDGE, card.attachment, 0, NULL, NULL);
+    save_request_t request = {.attachment = card.attachment};
     memcpy(request.dek, session_dek, sizeof(request.dek));
     last_result = COLLECTION_RESULT_NONE;
     dispatch_work(APP_EVENT_RECOVERY_ACKNOWLEDGED, APP_EFFECT_SAVE, save_worker, &request, sizeof(request));
@@ -728,6 +769,42 @@ static void dispatch_reply(app_event_kind_t kind, app_work_result_t *work, uint6
         .epoch = {work->card_epoch, work->session_epoch, work->view_epoch}}, NULL);
 }
 
+static void resume_waiting(void)
+{
+    if (waiting.action == WAIT_NONE) return;
+    const app_session_t *session = app_controller_session();
+    storage_sd_snapshot_t card = storage_sd_snapshot();
+    if (!app_epoch_equal(session->epoch, waiting.epoch) || session->state != waiting.state ||
+        card.attachment != waiting.attachment) {
+        vault_crypto_clear(&waiting, sizeof(waiting));
+        return;
+    }
+    if (waiting.action == WAIT_PREPARE ? kdf_busy() : card.busy) return;
+
+    // Clear the slot before dispatch, which may synchronously clear session state.
+    waiting_action_t action = waiting.action;
+    app_epoch_t epoch = waiting.epoch;
+    size_t index = waiting.index;
+    uint8_t pin[VAULT_PIN_BYTES];
+    char name[TOTP_FIELD_MAX + 1];
+    memcpy(pin, waiting.pin, sizeof(pin));
+    memcpy(name, waiting.name, sizeof(name));
+    vault_crypto_clear(&waiting, sizeof(waiting));
+    bool started = false;
+    switch (action) {
+    case WAIT_LOGIN: started = collection_login(pin); break;
+    case WAIT_PREPARE: started = collection_prepare(pin, name); break;
+    case WAIT_ACKNOWLEDGE: started = collection_acknowledge(); break;
+    case WAIT_SAVE: started = collection_account_save(); break;
+    case WAIT_DELETE: started = collection_account_delete(index); break;
+    case WAIT_NONE: break;
+    }
+    vault_crypto_clear(pin, sizeof(pin));
+    vault_crypto_clear(name, sizeof(name));
+    if (!started)
+        app_controller_dispatch((app_event_t){.kind = APP_EVENT_STORAGE_FAILED, .epoch = epoch}, NULL);
+}
+
 void collection_update(void)
 {
     uint64_t card_epoch = app_controller_session()->epoch.card;
@@ -735,8 +812,9 @@ void collection_update(void)
         observed_card_epoch = card_epoch;
         last_result = COLLECTION_RESULT_NONE;
     }
+    resume_waiting();
     app_work_result_t work;
-    if (read_pending && app_controller_poll(APP_WORK_STORAGE_READ, &work)) {
+    if (read_pending && !kdf_busy() && app_controller_poll(APP_WORK_STORAGE_READ, &work)) {
         read_pending = false;
         if (work.size == sizeof(login_request_t)) {
             login_request_t request;
@@ -770,11 +848,13 @@ void collection_update(void)
     }
     last_result = reply.status;
     app_event_kind_t event = APP_EVENT_STORAGE_FAILED;
+    size_t duplicate_index = SIZE_MAX;
     if (state == APP_STATE_SCAN_ACCOUNT) {
         event = APP_EVENT_ACCOUNT_QR_FAILED;
         if (reply.status == COLLECTION_RESULT_OK && records_available() &&
             take_scan_draft(&work, &draft)) {
-            if (collection_account_duplicate(records, SIZE_MAX, &draft)) {
+            duplicate_index = collection_account_duplicate_index(records, SIZE_MAX, &draft);
+            if (duplicate_index != SIZE_MAX) {
                 last_result = COLLECTION_RESULT_DUPLICATE;
                 totp_account_clear(&draft);
             } else {
@@ -802,6 +882,9 @@ void collection_update(void)
     } else if (reply.status == COLLECTION_RESULT_NO_DEVICE) event = APP_EVENT_UNLOCK_UNREGISTERED;
     else if (reply.status == COLLECTION_RESULT_CORRUPT) event = APP_EVENT_UNLOCK_CORRUPT;
     dispatch_reply(event, &work, reply.delay);
+    // The failed-scan transition clears input. Keep only the saved record's index.
+    if (duplicate_index != SIZE_MAX && app_controller_session()->state == APP_STATE_MANUAL_ACCOUNT)
+        duplicate_scan_index = duplicate_index;
     app_workers_clear(&reply, sizeof(reply));
     app_workers_clear(&work, sizeof(work));
 }

@@ -1,4 +1,5 @@
 #include "panel_tests.h"
+#include "landscape_layout.h"
 #include "board_status.h"
 #include "board_display.h"
 #include "esp_log.h"
@@ -27,12 +28,9 @@ enum { TOLERANCE = 18 };
 
 static lv_obj_t *add_button(lv_obj_t *parent, const char *caption, lv_event_cb_t click)
 {
-    lv_obj_t *button = lv_btn_create(parent);
-    lv_obj_set_size(button, LV_PCT(100), 42);
-    lv_obj_t *label = lv_label_create(button);
-    lv_label_set_text(label, caption);
-    lv_obj_center(label);
-    lv_obj_add_event_cb(button, click, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *button = ui_button(parent, caption, click, NULL);
+    lv_obj_set_height(button, 42);
+    ui_primary(button);
     return button;
 }
 
@@ -123,7 +121,7 @@ static void start_touch(lv_event_t *event)
     target = lv_obj_create(test_screen);
     lv_obj_clear_flag(target, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_opa(target, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_color(target, lv_color_hex(0x72d5fb), 0);
+    lv_obj_set_style_border_color(target, lv_color_hex(UI_ACCENT_GREEN), 0);
     lv_obj_set_style_border_width(target, 2, 0);
     lv_obj_set_style_radius(target, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_size(target, TOLERANCE * 2, TOLERANCE * 2);

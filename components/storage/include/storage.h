@@ -46,6 +46,7 @@ void storage_sd_retry_mount(void);
 storage_sd_snapshot_t storage_sd_snapshot(void);
 esp_err_t storage_sd_start(bool write_test);
 esp_err_t storage_vault_test_start(void);
+bool storage_sd_test_pending(void);
 
 esp_err_t storage_rtc_checkpoint_read(time_t *utc);
 esp_err_t storage_rtc_checkpoint_save(time_t utc);

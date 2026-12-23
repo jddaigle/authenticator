@@ -97,7 +97,10 @@ plaintext payload scratch is cleared. The [account list](accounts.md) uses
 the TOTP engine only while the session and RTC are valid.
 
 The existing storage monitor continues health checks while the KDF lane
-runs. The worker transfer is cleared on cancellation, lock and removal,
+runs. If a health check or earlier operation still holds a worker, the
+firmware waits and starts the confirmed unlock, setup or save automatically.
+The pending action belongs to the current card and session. The worker
+transfer is cleared on cancellation, lock and removal,
 or released by its owning worker if already taken. Epoch checks discard
 stale results. A 12-hour inactivity timeout and the **Lock** button clear
 the authenticated session. Restarting or powering off the device also requires

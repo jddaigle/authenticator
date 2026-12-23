@@ -14,7 +14,7 @@
 enum { QR_VERSION = 7, QR_SCALE = 4, QR_QUIET = 4, QR_PIXELS = (45 + 2 * QR_QUIET) * QR_SCALE };
 static lv_obj_t *screen, *diagnostics_screen, *mask, *submit, *status, *acknowledge, *name_input, *qr_canvas;
 static app_state_t drawn_state = APP_STATE_BOOT;
-static bool drawn_pending, redraw, editing_name;
+static bool drawn_pending, drawn_waiting, redraw, editing_name;
 static collection_result_t drawn_result;
 static uint8_t pin[VAULT_PIN_BYTES], first_pin[VAULT_PIN_BYTES];
 static unsigned pin_count;
@@ -123,7 +123,7 @@ static void digit_clicked(lv_event_t *event)
 {
     unsigned digit = (unsigned)(uintptr_t)lv_event_get_user_data(event);
     if (collection_read_pending()) return;
-    if (digit == 10) {
+    if (digit == UI_NUMPAD_BACKSPACE) {
         if (pin_count) pin[--pin_count] = 0;
     } else if (digit < 10 && pin_count < VAULT_PIN_BYTES) {
         pin[pin_count++] = (uint8_t)('0' + digit);
@@ -134,7 +134,6 @@ static void digit_clicked(lv_event_t *event)
 static const char *result_text(void)
 {
     switch (collection_last_result()) {
-    case COLLECTION_RESULT_BUSY: return "Storage or crypto worker busy. Try again.";
     case COLLECTION_RESULT_ROOT: return "Cryptographic device key unavailable.";
     case COLLECTION_RESULT_FULL: return "MicroSD full.";
     case COLLECTION_RESULT_READ_ONLY: return "MicroSD is read-only.";
@@ -174,19 +173,13 @@ static void submit_pin(lv_event_t *event)
     }
 }
 
-static void pin_key(lv_obj_t *keys, const char *text, unsigned digit, lv_coord_t width)
+static void keypad(const char *title, const char *action, bool can_cancel)
 {
-    lv_obj_t *key = ui_button(keys, text, digit_clicked, (void *)(uintptr_t)digit);
-    lv_obj_set_size(key, width, 52);
-#if LV_FONT_MONTSERRAT_20
-    lv_obj_set_style_text_font(lv_obj_get_child(key, 0), &lv_font_montserrat_20, 0);
-#endif
-}
-
-static void keypad(const char *action, bool can_cancel)
-{
-    lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), LV_SIZE_CONTENT, 8);
+    lv_obj_t *body = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 0, 8);
+    lv_obj_set_flex_grow(body, 1);
     lv_obj_t *controls = ui_flow(body, LV_FLEX_FLOW_COLUMN, 148, LV_SIZE_CONTENT, 6);
+    lv_obj_set_style_pad_ver(controls, 12, 0);
+    label(controls, title);
     mask = label(controls, "");
     lv_obj_set_style_text_align(mask, LV_TEXT_ALIGN_CENTER, 0);
 #if LV_FONT_MONTSERRAT_20
@@ -198,13 +191,7 @@ static void keypad(const char *action, bool can_cancel)
     ui_button(controls, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
     status = label(controls, result_text());
 
-    lv_obj_t *keys = ui_flow(body, LV_FLEX_FLOW_ROW_WRAP, 300, 226, 6);
-    for (unsigned i = 1; i <= 9; i++) {
-        char digit[2] = {(char)('0' + i), 0};
-        pin_key(keys, digit, i, 96);
-    }
-    pin_key(keys, "0", 0, 198);
-    pin_key(keys, LV_SYMBOL_BACKSPACE, 10, 96);
+    ui_numeric_keypad(body, digit_clicked);
     pin_mask();
 }
 
@@ -371,7 +358,7 @@ static void pin_progress(const char *message)
         .header = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = 16, .h = 20},
         .data_size = sizeof(hourglass_bits), .data = hourglass_bits,
     };
-    lv_color_t green = lv_color_hex(0xB5F52B);
+    lv_color_t green = lv_color_hex(UI_ACCENT_GREEN);
     lv_obj_t *group = ui_flow(screen, LV_FLEX_FLOW_COLUMN, LV_PCT(100), 0, 12);
     lv_obj_set_flex_grow(group, 1);
     lv_obj_set_flex_align(group, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -395,15 +382,24 @@ static void render(void)
     mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
     bool scanning = state == APP_STATE_SCAN_ACCOUNT;
+    bool waiting = collection_waiting();
     bool reading_pin = (state == APP_STATE_LOCKED || state == APP_STATE_WRONG_PIN) &&
         collection_read_pending();
     bool pin_pending = reading_pin || state == APP_STATE_UNLOCKING;
+    bool pin_entry = state == APP_STATE_CREATE_PIN || state == APP_STATE_CONFIRM_PIN ||
+        ((state == APP_STATE_LOCKED || state == APP_STATE_WRONG_PIN) && !reading_pin &&
+         collection_root_available() && collection_retry_available());
     bool account_home = state == APP_STATE_UNLOCKED || state == APP_STATE_CLOCK_INVALID;
     bool account_editor = state == APP_STATE_MANUAL_ACCOUNT || state == APP_STATE_EDIT_ACCOUNT ||
         state == APP_STATE_CONFIRM_ACCOUNT || state == APP_STATE_CONFIRM_DELETE;
     lv_obj_set_style_pad_all(screen, scanning ? 0 : 12, 0);
-    if (scanning || account_home || pin_pending) lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    if (pin_entry && !waiting) lv_obj_set_style_pad_ver(screen, 0, 0);
+    if (scanning || account_home || pin_pending || waiting) lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
     else lv_obj_add_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+    if (waiting) {
+        pin_progress("Please wait...");
+        goto rendered;
+    }
     if (!scanning && !pin_pending) {
         header();
     }
@@ -419,12 +415,10 @@ static void render(void)
         new_collection();
         break;
     case APP_STATE_CREATE_PIN:
-        label(screen, "Create a six-digit PIN");
-        keypad("Next", true);
+        keypad("Create a six-digit PIN", "Next", true);
         break;
     case APP_STATE_CONFIRM_PIN:
-        label(screen, "Confirm your PIN");
-        keypad("Confirm PIN", true);
+        keypad("Confirm your PIN", "Confirm PIN", true);
         break;
     case APP_STATE_PIN_MISMATCH:
         label(screen, "PINs do not match.");
@@ -442,9 +436,10 @@ static void render(void)
     case APP_STATE_WRONG_PIN:
         if (reading_pin) {
             pin_progress("Reading collection...");
+        } else if (pin_entry) {
+            keypad("Unlock vault", "Unlock", false);
         } else {
-            label(screen, "Unlock collection");
-            if (collection_root_available() && collection_retry_available()) keypad("Unlock", false);
+            label(screen, "Unlock vault");
         }
         break;
     case APP_STATE_RETRY_DELAY:
@@ -486,8 +481,10 @@ static void render(void)
     if (!scanning && !pin_pending && !account_home && !account_editor && state != APP_STATE_SAVING &&
         state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
         ui_button(screen, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
+rendered:
     drawn_state = state;
     drawn_pending = collection_read_pending();
+    drawn_waiting = waiting;
     drawn_result = collection_last_result();
     redraw = false;
 }
@@ -539,7 +536,8 @@ void collection_ui_update(void)
     if (!screen || lv_scr_act() != screen) return;
     bool sampled = sample_clock();
     const app_session_t *session = app_controller_session();
-    bool render_needed = redraw || drawn_state != session->state || drawn_pending != collection_read_pending();
+    bool render_needed = redraw || drawn_state != session->state ||
+        drawn_pending != collection_read_pending() || drawn_waiting != collection_waiting();
     if (render_needed) render();
     if (drawn_result != collection_last_result()) {
         drawn_result = collection_last_result();
