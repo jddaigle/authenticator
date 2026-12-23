@@ -161,3 +161,16 @@ The #9 diagnostic build stamped `2026-12-21 20:17:14 UTC` was flashed.
 All three writes verified, and startup passed the TOTP self-test and mounted
 the FAT32 card. No unexpected reset appeared in the boot capture. The
 crypto self-test button still requires tester interaction.
+
+## Production profile (#15)
+
+- ESP-IDF v5.5.7 built the regular and opt-in production profiles and
+  passed the partition size checks. The production configuration uses
+  Release flash encryption, secure ROM download mode, encrypted NVS and
+  the protected HMAC provider. Secure Boot is disabled.
+- The production bootloader was 29,168 bytes, with 3,600 bytes available
+  before the partition table. The factory application partition retained
+  approximately 80% free space.
+- Build validation is complete. Board provisioning, the post-encryption
+  update path and end-to-end checks on the encrypted device still require
+  hardware validation. See [SECURITY.md](SECURITY.md).

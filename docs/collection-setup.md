@@ -43,7 +43,8 @@ Flash that variant specifically when ready to test on a disposable card:
 ```
 
 The normal `./tools/idf.sh build` uses the hardware-root configuration.
-Neither build changes eFuses, secure boot or flash encryption.
+Neither development build changes eFuses, Secure Boot or flash encryption.
+The separate opt-in production profile is documented in [SECURITY.md](../SECURITY.md).
 
 ## New collection
 

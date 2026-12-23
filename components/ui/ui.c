@@ -5,9 +5,11 @@
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
+#include "esp_flash_encrypt.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
+#include "esp_secure_boot.h"
 #include "esp_system.h"
 #include "firmware_build_timestamp.h"
 #include "nvs.h"
@@ -526,6 +528,11 @@ void ui_show_diagnostics(void)
     add_label(sys_tab, "Waveshare Type B  /  Settings");
     add_button(sys_tab, "Authenticator", open_collection, NULL);
     if (collection_test_mode()) add_label(sys_tab, "Device key mode: Test root");
+    else add_label(sys_tab, collection_root_available() ?
+                   "Device key mode: Protected HMAC" : "Device key mode: Protected HMAC unavailable");
+    lv_label_set_text_fmt(add_label(sys_tab, ""), "Flash encryption: %s\nSecure Boot: %s",
+                          esp_flash_encryption_enabled() ? "On" : "Off",
+                          esp_secure_boot_enabled() ? "On" : "Off");
     const char *firmware_version = esp_app_get_description()->version;
     ESP_LOGI(TAG, "Firmware %s, built %s", firmware_version, FIRMWARE_BUILD_TIMESTAMP);
     lv_label_set_text_fmt(add_label(sys_tab, ""),

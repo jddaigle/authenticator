@@ -4,7 +4,7 @@ Hardware bring-up for the **Waveshare ESP32-S3-Touch-LCD-3.5B (Type B)**.
 The firmware runs an offline LVGL hardware validation application. Use a
 test card and keep real credentials off the device.
 
-[English user guide](docs/user-guide.md) · [Guide utilisateur en français](docs/guide-utilisateur.md)
+[User guide](docs/user-guide.md) · [Security and production provisioning](SECURITY.md)
 
 ## Build on Linux or WSL
 
@@ -242,5 +242,6 @@ The following features are **design work only** and require separate review.
 - Add an explicit backup confirmation flow for interrupted MicroSD transactions.
 - Design authenticated time synchronization and evaluate offline RTC drift
   and clock trust before showing codes.
-- Plan ESP32 secure boot and flash encryption for production only.
-  Development builds leave both disabled. Do not burn eFuses during bring-up.
+- Plan Secure Boot signing and release recovery before enabling it on a device.
+  Flash encryption is available through the opt-in production profile in
+  [SECURITY.md](SECURITY.md). Development builds leave both disabled.
