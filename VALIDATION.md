@@ -1,5 +1,21 @@
 # Hardware validation results
 
+## Hardware diagnostic checklist (#1)
+
+The project owner confirmed that the full on-device diagnostic checklist
+was tested on the Waveshare ESP32-S3-Touch-LCD-3.5B Type B.
+
+| Check | Recorded result |
+| --- | --- |
+| Display and touch | The owner confirmed the color, landscape orientation and touch accuracy checks were completed. |
+| Backlight | The owner confirmed the brightness slider check was completed. |
+| MicroSD | The owner confirmed the FAT32 and read/write diagnostics. The follow-up testing is tracked in [#4](https://github.com/jddaigle/authenticator/issues/4). |
+| Battery and USB power | The owner confirmed this check was completed. Battery readings and the supply configuration were not reported. |
+| RTC | The owner confirmed the retention check was completed. An earlier unplug test reset the time with the backup supply unconfirmed. The follow-up supply configuration, elapsed time and RTC reading were not reported. |
+| Wi-Fi and Bluetooth | The checklist verifies the offline status. The firmware leaves both radios off. |
+
+## Initial bring-up
+
 Firmware v0.2.0 was built and flashed on December 20, 2026 with
 ESP-IDF v5.5.7 and LVGL 8.4.0. The application image is 586,080 bytes and
 the 4 MiB factory partition has 86% free.
@@ -22,8 +38,8 @@ The first boot exposed a backlight PWM startup failure. Updating duty with
 the app reached its diagnostics and ran without a reset during the 12-second
 serial check.
 
-Follow the on-device procedure in [README.md](README.md) and record
-observed results for the remaining physical checks.
+The on-device procedure is in [README.md](README.md). The hardware checklist
+above records the project owner's subsequent confirmation.
 
 ## Application lifecycle and worker coordination
 
