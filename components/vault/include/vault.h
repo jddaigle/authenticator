@@ -99,6 +99,10 @@ vault_result_t vault_verify(const uint8_t *file, size_t length,
 vault_result_t vault_set_access(vault_random_fn rng, void *context,
     const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
     const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written);
+// Replace the sole device credential of a single-device vault in place.
+vault_result_t vault_replace_device(vault_random_fn rng, void *context,
+    const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
+    const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written);
 vault_result_t vault_set_payload(vault_random_fn rng, void *context,
     const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
     const uint8_t *payload, size_t payload_length, uint8_t *out, size_t capacity, size_t *written);

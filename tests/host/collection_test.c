@@ -72,6 +72,27 @@ static void recovery_encoding(void)
     assert(!strcmp(grouped, "AAAQ EAYE AUDA OCAJ BIFQ YDIO B4IB CEQT CQKR MFYY DENB WHA5 DYPQ"));
     assert(!strcmp(uri, "totpvault-recovery:v1:000102030405060708090a0b0c0d0e0f:AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQTCQKRMFYYDENBWHA5DYPQ"));
     assert(strlen(grouped) == COLLECTION_GROUPED_CHARS);
+    uint8_t decoded[VAULT_KEY_BYTES];
+    assert(collection_decode_recovery(grouped, decoded));
+    assert(!memcmp(decoded, key, sizeof(key)));
+    assert(collection_decode_recovery(strrchr(uri, ':') + 1, decoded));
+    assert(!memcmp(decoded, key, sizeof(key)));
+    collection_recovery_credential_t credential;
+    assert(collection_parse_recovery_qr(uri, strlen(uri), &credential));
+    assert(credential.has_id && !memcmp(credential.id, id, sizeof(id)) &&
+           !memcmp(credential.key, key, sizeof(key)));
+    assert(!collection_parse_recovery_qr(uri, strlen(uri) - 1, &credential));
+    uri[20] = '2';
+    assert(!collection_parse_recovery_qr(uri, strlen(uri), &credential));
+    uri[20] = '1';
+    uri[strlen(uri) - 1] = 'R';
+    assert(!collection_parse_recovery_qr(uri, strlen(uri), &credential));
+    grouped[COLLECTION_GROUPED_CHARS - 1] = 'R';
+    assert(!collection_decode_recovery(grouped, decoded));
+    assert(!memcmp(decoded, (uint8_t[VAULT_KEY_BYTES]){0}, sizeof(decoded)));
+    assert(!collection_decode_recovery("ABC", decoded));
+    grouped[COLLECTION_GROUPED_CHARS - 1] = '0';
+    assert(!collection_decode_recovery(grouped, decoded));
 }
 
 int main(void)

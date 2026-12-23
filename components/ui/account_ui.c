@@ -538,13 +538,6 @@ static void secret_key_clicked(lv_event_t *event)
 
 static void secret_editor(void)
 {
-    static const char *const keys[] = {
-        "A","B","C","D","E","F","G","H","\n",
-        "I","J","K","L","M","N","O","P","\n",
-        "Q","R","S","T","U","V","W","X","\n",
-        "Y","Z","2","3","4","5","6","7","\n",
-        "Delete","Done",""
-    };
     label(parent_screen, "Enter Base32 secret", false);
     lv_obj_t *top = ui_flow(parent_screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
     lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -553,10 +546,7 @@ static void secret_editor(void)
     lv_label_set_text_fmt(secret_count, "%u Base32 characters entered", (unsigned)form.secret_length);
     lv_obj_t *cancel = ui_button(top, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
     lv_obj_set_width(cancel, LV_PCT(33));
-    lv_obj_t *matrix = lv_btnmatrix_create(parent_screen);
-    lv_obj_set_size(matrix, LV_PCT(100), 200);
-    lv_btnmatrix_set_map(matrix, (const char **)keys);
-    lv_obj_add_event_cb(matrix, secret_key_clicked, LV_EVENT_VALUE_CHANGED, NULL);
+    ui_base32_keypad(parent_screen, secret_key_clicked, 200);
 }
 
 static void review_clicked(lv_event_t *event)

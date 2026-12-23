@@ -11,7 +11,9 @@ trap 'unlink "$binary"' EXIT
     '-DMBEDTLS_CONFIG_FILE="crypto_mbedtls_config.h"' -DMBEDTLS_SHA1_C -DMBEDTLS_SHA512_C \
     -Itests/host -Icomponents/scanner/include -Icomponents/crypto/include \
     -Icomponents/totp/include -Icomponents/app_session/include -I"$qr" -I"$encoder" \
+    -Icomponents/collection/include -Icomponents/app_controller/include -Icomponents/app_workers/include \
     -I"$lib/include" -I"$lib/library" components/scanner/qr_account.c components/scanner/scanner_image.c \
+    components/collection/recovery_encoding.c \
     components/totp/totp.c components/totp/provisioning.c components/app_session/app_session.c \
     components/crypto/vault_crypto.c "$lib/library/"{md,sha1,sha256,sha512,platform_util,aes,cipher,cipher_wrap,gcm,hkdf,pkcs5,constant_time}.c \
     "$qr/"{quirc,decode,identify,version_db}.c "$encoder/qrcodegen.c" tests/host/scanner_test.c -lm -o "$binary"

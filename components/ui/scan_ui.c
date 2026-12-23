@@ -44,12 +44,17 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, app_event_kind_t eve
     return ui_button(parent, text, event_clicked, (void *)(uintptr_t)event);
 }
 
+static bool scanning(const app_session_t *session)
+{
+    return session->state == APP_STATE_RECOVERY_SCAN ||
+        (session->state == APP_STATE_SCAN_ACCOUNT && session->authenticated);
+}
+
 static void capture_clicked(lv_event_t *event)
 {
     (void)event;
     const app_session_t *session = app_controller_session();
-    if (session->state == APP_STATE_SCAN_ACCOUNT && session->authenticated &&
-        scanner_request_capture(session->epoch)) {
+    if (scanning(session) && scanner_request_capture(session->epoch)) {
         lv_obj_add_state(capture_button, LV_STATE_DISABLED);
         lv_label_set_text(message, "Analyzing captured QR...");
         lv_obj_clear_flag(message, LV_OBJ_FLAG_HIDDEN);
@@ -186,7 +191,9 @@ void scan_ui_render(lv_obj_t *parent, bool qvga)
     lv_obj_t *cancel = button(body, LV_SYMBOL_CLOSE " Cancel", APP_EVENT_CANCEL);
     lv_obj_set_size(cancel, 100, 42);
     lv_obj_align(cancel, LV_ALIGN_TOP_LEFT, 8, 8);
-    lv_obj_t *manual = button(body, "Manual entry", APP_EVENT_START_ACCOUNT_MANUAL);
+    bool recovery = app_controller_session()->state == APP_STATE_RECOVERY_SCAN;
+    lv_obj_t *manual = button(body, "Manual entry",
+                              recovery ? APP_EVENT_START_RECOVERY_MANUAL : APP_EVENT_START_ACCOUNT_MANUAL);
     lv_obj_set_size(manual, 126, 42);
     lv_obj_align(manual, LV_ALIGN_TOP_RIGHT, -8, 8);
     if (gray && pixels) {
@@ -205,7 +212,7 @@ void scan_ui_update(void)
 {
     if (!canvas || !gray || !pixels) return;
     const app_session_t *session = app_controller_session();
-    if (session->state != APP_STATE_SCAN_ACCOUNT || !session->authenticated) return;
+    if (!scanning(session)) return;
     uint64_t now = (uint64_t)esp_timer_get_time() / 1000;
     if (now < next_update) return;
     next_update = now + 100;
@@ -229,7 +236,10 @@ void scan_ui_update(void)
     case SCANNER_ANALYZING: text = "Analyzing captured QR..."; break;
     case SCANNER_NO_QR: text = "No QR found. Aim and capture again."; break;
     case SCANNER_UNREADABLE_QR: text = "QR unreadable. Fit the whole code in view and retry."; break;
-    case SCANNER_INVALID_QR: text = "Invalid TOTP setup QR. Try again."; break;
+    case SCANNER_INVALID_QR:
+        text = session->state == APP_STATE_RECOVERY_SCAN ?
+            "Invalid recovery QR. Try again." : "Invalid TOTP setup QR. Try again.";
+        break;
     case SCANNER_MULTIPLE_QR: text = "Show only one QR and retry."; break;
     default: break;
     }

@@ -4,6 +4,7 @@
 #include "board_status.h"
 #include "collection.h"
 #include "storage.h"
+#include "scan_ui.h"
 #include "esp_timer.h"
 #include "src/extra/libs/qrcode/qrcodegen.h"
 
@@ -20,6 +21,9 @@ static uint8_t pin[VAULT_PIN_BYTES], first_pin[VAULT_PIN_BYTES];
 static unsigned pin_count;
 static char setup_name[TOTP_FIELD_MAX + 1] = "Personal";
 static char recovery_text[COLLECTION_GROUPED_CHARS + 1];
+static char recovery_input[COLLECTION_GROUPED_CHARS + 1];
+static unsigned recovery_count;
+static lv_obj_t *recovery_count_label, *recovery_value;
 static int64_t sampled_utc = -1;
 static uint64_t next_clock_sample;
 static uint8_t qr_pixels[LV_CANVAS_BUF_SIZE_INDEXED_1BIT(QR_PIXELS, QR_PIXELS)];
@@ -75,6 +79,9 @@ void collection_ui_clear(app_effects_t effects)
     if (effects & (APP_EFFECT_CLEAR_INPUT | APP_EFFECT_CLEAR_SESSION)) {
         clear_pin();
         vault_crypto_clear(first_pin, sizeof(first_pin));
+        vault_crypto_clear(recovery_input, sizeof(recovery_input));
+        recovery_count = 0;
+        if (recovery_value) lv_label_set_text_static(recovery_value, "");
     }
     if (effects & APP_EFFECT_CLEAR_SESSION) {
         clear_recovery();
@@ -141,7 +148,10 @@ static const char *result_text(void)
     case COLLECTION_RESULT_INVALID_ACCOUNT: return "Account data could not be saved.";
     case COLLECTION_RESULT_STORAGE: return "Storage operation failed.";
     case COLLECTION_RESULT_WRONG_PIN: return "PIN or vault authentication failed.";
-    case COLLECTION_RESULT_CORRUPT: return "Vault is malformed.";
+    case COLLECTION_RESULT_CORRUPT: return "Vault could not be verified.";
+    case COLLECTION_RESULT_RECOVERY_KEY: return "Recovery key does not match this vault.";
+    case COLLECTION_RESULT_RECOVERY_VAULT: return "This QR belongs to a different vault.";
+    case COLLECTION_RESULT_CAMERA: return "Camera unavailable. Try manual entry.";
     default: return "";
     }
 }
@@ -160,7 +170,8 @@ static void submit_pin(lv_event_t *event)
             clear_pin();
             vault_crypto_clear(first_pin, sizeof(first_pin));
             dispatch(APP_EVENT_PIN_MISMATCH);
-        } else if (collection_prepare(pin, setup_name)) {
+        } else if (app_controller_session()->pin_context == APP_PIN_RECOVER_DEVICE ?
+                   collection_recover_pin(pin) : collection_prepare(pin, setup_name)) {
             clear_pin();
             vault_crypto_clear(first_pin, sizeof(first_pin));
             redraw = true;
@@ -188,11 +199,71 @@ static void keypad(const char *title, const char *action, bool can_cancel)
     submit = ui_button(controls, action, submit_pin, NULL);
     ui_primary(submit);
     if (can_cancel) ui_button(controls, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    else ui_button(controls, "Recover vault", event_clicked, (void *)(uintptr_t)APP_EVENT_START_RECOVERY_MANUAL);
     ui_button(controls, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
     status = label(controls, result_text());
 
     ui_numeric_keypad(body, digit_clicked);
     pin_mask();
+}
+
+static void recovery_key_clicked(lv_event_t *event)
+{
+    lv_obj_t *matrix = lv_event_get_target(event);
+    const char *key = lv_btnmatrix_get_btn_text(matrix, lv_btnmatrix_get_selected_btn(matrix));
+    if (!key || collection_read_pending() || collection_waiting()) return;
+    if (!strcmp(key, "Done")) {
+        uint8_t decoded[VAULT_KEY_BYTES];
+        if (!collection_decode_recovery(recovery_input, decoded)) {
+            lv_label_set_text(status, "Enter all 52 characters from your recovery key.");
+        } else if (collection_recover(decoded)) {
+            vault_crypto_clear(recovery_input, sizeof(recovery_input));
+            recovery_count = 0;
+            redraw = true;
+        } else lv_label_set_text(status, result_text());
+        vault_crypto_clear(decoded, sizeof(decoded));
+    } else if (!strcmp(key, "Delete")) {
+        if (recovery_count) {
+            recovery_count--;
+            unsigned index = recovery_count + recovery_count / 4;
+            recovery_input[index] = 0;
+            if (recovery_count && recovery_count % 4 == 0) recovery_input[index - 1] = 0;
+        }
+    } else if (key[0] && !key[1] && recovery_count < COLLECTION_RECOVERY_CHARS) {
+        unsigned index = recovery_count + recovery_count / 4;
+        if (recovery_count && recovery_count % 4 == 0) recovery_input[index - 1] = ' ';
+        recovery_input[index] = key[0];
+        recovery_count++;
+    }
+    lv_label_set_text_static(recovery_value, recovery_count ? recovery_input : "Enter your recovery key");
+    lv_label_set_text_fmt(recovery_count_label, "%u / %u characters entered",
+                          recovery_count, COLLECTION_RECOVERY_CHARS);
+}
+
+static void scan_recovery_clicked(lv_event_t *event)
+{
+    (void)event;
+    if (collection_recovery_scan()) redraw = true;
+    else if (status) lv_label_set_text(status, result_text());
+}
+
+static void recovery_input_screen(void)
+{
+    recovery_value = label(screen, "");
+    lv_label_set_text_static(recovery_value, recovery_count ? recovery_input : "Enter your recovery key");
+    lv_obj_t *row = ui_flow(screen, LV_FLEX_FLOW_ROW, LV_PCT(100), 44, 6);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    recovery_count_label = label(row, "");
+    lv_obj_set_flex_grow(recovery_count_label, 1);
+    lv_obj_set_width(recovery_count_label, 0);
+    lv_label_set_text_fmt(recovery_count_label, "%u / %u characters entered",
+                          recovery_count, COLLECTION_RECOVERY_CHARS);
+    lv_obj_t *cancel = ui_button(row, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
+    lv_obj_set_width(cancel, 88);
+    lv_obj_t *scan = ui_button(row, "Scan recovery QR", scan_recovery_clicked, NULL);
+    lv_obj_set_width(scan, 152);
+    status = label(screen, result_text());
+    ui_base32_keypad(screen, recovery_key_clicked, 166);
 }
 
 static void name_clicked(lv_event_t *event)
@@ -379,13 +450,15 @@ static void render(void)
     clear_recovery();
     account_ui_before_render();
     lv_obj_clean(screen);
-    mask = submit = status = acknowledge = name_input = qr_canvas = NULL;
+    mask = submit = status = acknowledge = name_input = qr_canvas = recovery_count_label = recovery_value = NULL;
     lv_obj_scroll_to_y(screen, 0, LV_ANIM_OFF);
-    bool scanning = state == APP_STATE_SCAN_ACCOUNT;
+    bool scanning = state == APP_STATE_SCAN_ACCOUNT || state == APP_STATE_RECOVERY_SCAN;
     bool waiting = collection_waiting();
     bool reading_pin = (state == APP_STATE_LOCKED || state == APP_STATE_WRONG_PIN) &&
         collection_read_pending();
-    bool pin_pending = reading_pin || state == APP_STATE_UNLOCKING;
+    bool recovery_pending = state == APP_STATE_RECOVERING ||
+        (state == APP_STATE_RECOVERY_MANUAL && collection_read_pending());
+    bool pin_pending = reading_pin || state == APP_STATE_UNLOCKING || recovery_pending;
     bool pin_entry = state == APP_STATE_CREATE_PIN || state == APP_STATE_CONFIRM_PIN ||
         ((state == APP_STATE_LOCKED || state == APP_STATE_WRONG_PIN) && !reading_pin &&
          collection_root_available() && collection_retry_available());
@@ -445,6 +518,7 @@ static void render(void)
     case APP_STATE_RETRY_DELAY:
         label(screen, "Too many attempts");
         status = label(screen, "");
+        ui_button(screen, "Recover vault", event_clicked, (void *)(uintptr_t)APP_EVENT_START_RECOVERY_MANUAL);
         break;
     case APP_STATE_UNLOCKING:
         pin_progress("Verifying PIN...");
@@ -464,7 +538,24 @@ static void render(void)
             collection_last_result() == COLLECTION_RESULT_DUPLICATE, diagnostic_clicked);
         break;
     case APP_STATE_RECOVERY_REQUIRED:
-        label(screen, "This device is not registered for the collection. Recovery key required.");
+        label(screen, "Use your recovery key to authorize this device with a new PIN.");
+        ui_primary(ui_button(screen, "Recover vault", event_clicked,
+                             (void *)(uintptr_t)APP_EVENT_START_RECOVERY_MANUAL));
+        break;
+    case APP_STATE_RECOVERY_MANUAL:
+        if (recovery_pending) pin_progress("Checking recovery key...");
+        else recovery_input_screen();
+        break;
+    case APP_STATE_RECOVERY_SCAN:
+        scan_ui_render(screen, false);
+        break;
+    case APP_STATE_RECOVERING:
+        pin_progress("Checking recovery key...");
+        break;
+    case APP_STATE_RECOVERY_FAILED:
+        label(screen, result_text());
+        ui_button(screen, "Try again", event_clicked, (void *)(uintptr_t)APP_EVENT_START_RECOVERY_MANUAL);
+        ui_button(screen, "Cancel", event_clicked, (void *)(uintptr_t)APP_EVENT_CANCEL);
         break;
     case APP_STATE_CORRUPT_VAULT:
         label(screen, "Vault needs recovery or inspection. Existing files are preserved.");
@@ -479,7 +570,7 @@ static void render(void)
         break;
     }
     if (!scanning && !pin_pending && !account_home && !account_editor && state != APP_STATE_SAVING &&
-        state != APP_STATE_SHOW_RECOVERY_ONCE && !mask)
+        state != APP_STATE_SHOW_RECOVERY_ONCE && state != APP_STATE_RECOVERY_MANUAL && !mask)
         ui_button(screen, LV_SYMBOL_SETTINGS " Settings", diagnostic_clicked, NULL);
 rendered:
     drawn_state = state;

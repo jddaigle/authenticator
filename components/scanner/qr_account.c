@@ -1,3 +1,4 @@
+#include "quirc.h"
 #include "qr_account.h"
 #include "vault_crypto.h"
 #include <string.h>
@@ -27,8 +28,8 @@ static void prepare_image(uint8_t *image, const uint8_t *gray, int width, int he
 }
 
 static qr_account_result_t decode_pass(struct quirc *decoder, struct quirc_code *code,
-    struct quirc_data *data, const uint8_t *gray, size_t length, totp_account_t *out,
-    image_mode_t mode)
+    struct quirc_data *data, const uint8_t *gray, size_t length, void *out, size_t out_size,
+    qr_payload_parser_t parse, image_mode_t mode)
 {
     int width, height;
     uint8_t *image = quirc_begin(decoder, &width, &height);
@@ -40,7 +41,7 @@ static qr_account_result_t decode_pass(struct quirc *decoder, struct quirc_code 
     int count = quirc_count(decoder);
     qr_account_result_t result = count ? QR_ACCOUNT_UNREADABLE : QR_ACCOUNT_NONE;
     // A single QR can produce several candidate grids. Decode a bounded
-    // number and reject distinct valid account payloads, not false grids.
+    // number and reject distinct valid payloads, not false grids.
     enum { MAX_GRIDS = 16 };
     if (count > MAX_GRIDS) result = QR_ACCOUNT_MULTIPLE;
     else for (int i = 0; i < count; i++) {
@@ -53,19 +54,18 @@ static qr_account_result_t decode_pass(struct quirc *decoder, struct quirc_code 
         if (error != QUIRC_SUCCESS) continue;
         if (result != QR_ACCOUNT_VALID) result = QR_ACCOUNT_INVALID;
 
-        totp_account_t candidate;
-        if (data->payload_len > 0 && data->payload_len <= TOTP_URI_MAX &&
-            totp_parse_uri((totp_text_t){(const char *)data->payload, (size_t)data->payload_len}, &candidate) == TOTP_OK) {
-            if (result == QR_ACCOUNT_VALID && memcmp(out, &candidate, sizeof(candidate))) {
-                result = QR_ACCOUNT_MULTIPLE;
-                totp_account_clear(out);
-                totp_account_clear(&candidate);
-                break;
-            }
-            *out = candidate;
-            result = QR_ACCOUNT_VALID;
+        uint8_t candidate[sizeof(totp_account_t)] = {0};
+        bool valid = data->payload_len > 0 &&
+            parse((const char *)data->payload, (size_t)data->payload_len, candidate);
+        bool ambiguous = valid && result == QR_ACCOUNT_VALID && memcmp(out, candidate, out_size);
+        if (valid) memcpy(out, candidate, out_size);
+        vault_crypto_clear(candidate, sizeof(candidate));
+        if (ambiguous) {
+            result = QR_ACCOUNT_MULTIPLE;
+            vault_crypto_clear(out, out_size);
+            break;
         }
-        totp_account_clear(&candidate);
+        if (valid) result = QR_ACCOUNT_VALID;
     }
     // The pinned quirc build aliases its byte-per-pixel region image.
     vault_crypto_clear(image, length);
@@ -74,19 +74,37 @@ static qr_account_result_t decode_pass(struct quirc *decoder, struct quirc_code 
     return result;
 }
 
-qr_account_result_t qr_account_decode(struct quirc *decoder, struct quirc_code *code,
-    struct quirc_data *data, const uint8_t *gray, size_t length, totp_account_t *out)
+bool qr_account_parse(const char *text, size_t length, void *out)
 {
-    totp_account_clear(out);
-    if (!decoder || !code || !data || !gray || !out) return QR_ACCOUNT_UNREADABLE;
-    qr_account_result_t result = decode_pass(decoder, code, data, gray, length, out, IMAGE_FULL);
+    totp_account_t account = {0};
+    bool valid = length <= TOTP_URI_MAX &&
+        totp_parse_uri((totp_text_t){text, length}, &account) == TOTP_OK;
+    if (valid) memcpy(out, &account, sizeof(account));
+    totp_account_clear(&account);
+    return valid;
+}
+
+qr_account_result_t qr_payload_decode(struct quirc *decoder, struct quirc_code *code,
+    struct quirc_data *data, const uint8_t *gray, size_t length, void *out,
+    size_t out_size, qr_payload_parser_t parse)
+{
+    if (!out || !out_size || out_size > sizeof(totp_account_t)) return QR_ACCOUNT_UNREADABLE;
+    vault_crypto_clear(out, out_size);
+    if (!decoder || !code || !data || !gray || !parse) return QR_ACCOUNT_UNREADABLE;
+    qr_account_result_t result = decode_pass(decoder, code, data, gray, length, out, out_size, parse, IMAGE_FULL);
     if (result == QR_ACCOUNT_NONE || result == QR_ACCOUNT_UNREADABLE) {
-        qr_account_result_t retry = decode_pass(decoder, code, data, gray, length, out, IMAGE_CENTER);
+        qr_account_result_t retry = decode_pass(decoder, code, data, gray, length, out, out_size, parse, IMAGE_CENTER);
         if (retry != QR_ACCOUNT_NONE) result = retry;
     }
     if (result == QR_ACCOUNT_NONE || result == QR_ACCOUNT_UNREADABLE) {
-        qr_account_result_t retry = decode_pass(decoder, code, data, gray, length, out, IMAGE_INVERTED);
+        qr_account_result_t retry = decode_pass(decoder, code, data, gray, length, out, out_size, parse, IMAGE_INVERTED);
         if (retry != QR_ACCOUNT_NONE) result = retry;
     }
     return result;
+}
+
+qr_account_result_t qr_account_decode(struct quirc *decoder, struct quirc_code *code,
+    struct quirc_data *data, const uint8_t *gray, size_t length, totp_account_t *out)
+{
+    return qr_payload_decode(decoder, code, data, gray, length, out, sizeof(*out), qr_account_parse);
 }

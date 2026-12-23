@@ -77,13 +77,30 @@ in the main-task masked keypad buffers and bounded worker requests.
 No credentials are logged or written to NVS. The optional name is
 encrypted inside the vault.
 
+## Recover an existing vault (#13)
+
+On the unlock screen, choose **Recover vault**. An unregistered ESP32 offers
+the same action when it detects the card. Enter the 52 saved characters
+and tap **Done**, or tap **Scan recovery QR** and use the white shutter
+button. Manual entry shows the characters in groups of four. The scan
+checks that the QR identifies the inserted vault. After the key is verified,
+enter and confirm a six-digit PIN. The app unlocks only after verifying the
+new credential and saving the updated vault to the same card.
+
+The new PIN replaces the previous PIN on the same board. On a replacement
+board, recovery transfers access to that board and replaces the old device
+credential in the current vault. The vault supports one enrolled device in
+this flow. The accounts and recovery key stay the same. Older snapshots
+retain the credentials they had when saved, including the automatically
+rotated backup.
+
+
 ## Unlock and limits
 
 On insertion, the storage worker inspects the current file and its public
 device-slot lookup. A missing matching slot displays recovery required.
 Invalid framing or an ambiguous interrupted transaction displays a vault
-review state. Recovery registration and the complete backup confirmation UI
-are later work (#13).
+review state. The recovery flow applies to a readable current vault.
 
 On **Unlock**, the storage lane rereads the current snapshot. The encrypted
 file is transferred by explicit ownership to the KDF worker, tied to the

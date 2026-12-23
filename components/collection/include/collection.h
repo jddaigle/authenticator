@@ -10,6 +10,12 @@ enum {
     COLLECTION_RECOVERY_URI_MAX = 112,
 };
 
+typedef struct {
+    uint8_t key[VAULT_KEY_BYTES];
+    uint8_t id[VAULT_ID_BYTES];
+    bool has_id;
+} collection_recovery_credential_t;
+
 typedef enum {
     COLLECTION_RESULT_NONE,
     COLLECTION_RESULT_OK,
@@ -26,6 +32,8 @@ typedef enum {
     COLLECTION_RESULT_INVALID_ACCOUNT,
     COLLECTION_RESULT_CAPACITY,
     COLLECTION_RESULT_CAMERA,
+    COLLECTION_RESULT_RECOVERY_KEY,
+    COLLECTION_RESULT_RECOVERY_VAULT,
 } collection_result_t;
 
 bool collection_init(void);
@@ -41,6 +49,11 @@ unsigned collection_account_count(void);
 bool collection_prepare(const uint8_t pin[VAULT_PIN_BYTES], const char *name);
 bool collection_login(const uint8_t pin[VAULT_PIN_BYTES]);
 bool collection_acknowledge(void);
+bool collection_decode_recovery(const char *text, uint8_t key[VAULT_KEY_BYTES]);
+bool collection_parse_recovery_qr(const char *text, size_t length, void *out);
+bool collection_recover(const uint8_t key[VAULT_KEY_BYTES]);
+bool collection_recovery_scan(void);
+bool collection_recover_pin(const uint8_t pin[VAULT_PIN_BYTES]);
 
 typedef struct {
     char issuer[TOTP_FIELD_MAX + 1];

@@ -311,9 +311,10 @@ vault_result_t vault_create(vault_random_fn rng, void *context,
     return result;
 }
 
-vault_result_t vault_set_access(vault_random_fn rng, void *context,
+static vault_result_t set_access(vault_random_fn rng, void *context,
     const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
-    const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written)
+    const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written,
+    bool replace_device)
 {
     if (!written) return VAULT_INVALID;
     *written = 0;
@@ -324,6 +325,13 @@ vault_result_t vault_set_access(vault_random_fn rng, void *context,
     result = authenticate(file, length, dek);
     if (result != VAULT_OK) return result;
     unsigned index = find_slot(file, info.slots, access);
+    if (replace_device) {
+        // A vault issued by the application contains a device slot and a recovery slot.
+        if (info.slots != 2 || access->type != VAULT_DEVICE) return VAULT_INVALID;
+        index = slot_at(file, 0)[S_TYPE] == VAULT_DEVICE ? 0 : 1;
+        if (slot_at(file, index)[S_TYPE] != VAULT_DEVICE ||
+            slot_at(file, 1 - index)[S_TYPE] != VAULT_RECOVERY) return VAULT_INVALID;
+    }
     if (index < info.slots && access->type == VAULT_DEVICE &&
         access->iterations < read_be(slot_at(file, index) + S_ITERATIONS, 4)) return VAULT_INVALID;
     unsigned slots = info.slots + (index == info.slots);
@@ -340,6 +348,20 @@ vault_result_t vault_set_access(vault_random_fn rng, void *context,
     if (result == VAULT_OK) result = seal(out, new_length, dek, written);
     if (result != VAULT_OK) vault_crypto_clear(out, new_length);
     return result;
+}
+
+vault_result_t vault_set_access(vault_random_fn rng, void *context,
+    const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
+    const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written)
+{
+    return set_access(rng, context, file, length, dek, access, out, capacity, written, false);
+}
+
+vault_result_t vault_replace_device(vault_random_fn rng, void *context,
+    const uint8_t *file, size_t length, const uint8_t dek[VAULT_KEY_BYTES],
+    const vault_access_t *access, uint8_t *out, size_t capacity, size_t *written)
+{
+    return set_access(rng, context, file, length, dek, access, out, capacity, written, true);
 }
 
 vault_result_t vault_set_payload(vault_random_fn rng, void *context,

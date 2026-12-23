@@ -127,6 +127,32 @@ int main(void)
     assert(info.sequence == 2 && info.generation == 1);
     assert(vault_open(updated, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_OK);
 
+    // Recovery replaces the registered device credential and retains the original recovery key.
+    assert(vault_replace_device(rng, &counter, file, length, dek, &changed,
+        damaged, sizeof(damaged), &updated_length) == VAULT_OK);
+    assert(updated_length == length);
+    assert(!memcmp(damaged + 164, file + 164, length - 164 - VAULT_MANIFEST_BYTES));
+    assert(vault_open(damaged, length, &device, dek, opened, sizeof(opened), &info) == VAULT_AUTH_FAILED);
+    assert(vault_open(damaged, length, &changed, dek, opened, sizeof(opened), &info) == VAULT_OK);
+    assert(info.slots == 2 && info.sequence == 2 && info.generation == 1);
+    assert(!memcmp(opened, payload, payload_length));
+
+    uint8_t recovered[4096], replacement_root[32];
+    memset(replacement_root, 0xb2, sizeof(replacement_root));
+    vault_access_t replacement = changed;
+    replacement.device_id[0] ^= 1;
+    replacement.root_context = replacement_root;
+    assert(vault_open(damaged, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_OK);
+    assert(vault_replace_device(rng, &counter, damaged, length, dek, &replacement,
+        recovered, sizeof(recovered), &updated_length) == VAULT_OK);
+    assert(updated_length == length);
+    assert(vault_device_slot(recovered, length, device.device_id, &info) == VAULT_NO_SLOT);
+    assert(vault_device_slot(recovered, length, replacement.device_id, &info) == VAULT_OK);
+    assert(vault_open(recovered, length, &replacement, dek, opened, sizeof(opened), &info) == VAULT_OK);
+    assert(info.slots == 2 && info.sequence == 3 && info.generation == 1);
+    assert(!memcmp(opened, payload, payload_length));
+    assert(vault_open(recovered, length, &recovery, dek, opened, sizeof(opened), &info) == VAULT_OK);
+
     // A fresh vault with the same credentials has different slot AAD.
     assert(vault_create(rng, &counter, &device, &recovery, payload, payload_length,
         damaged, sizeof(damaged), &updated_length) == VAULT_OK);

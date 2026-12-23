@@ -1,7 +1,7 @@
 #pragma once
 
 #include "app_workers.h"
-#include "totp.h"
+#include "qr_account.h"
 #include "scanner_image.h"
 
 typedef enum {
@@ -42,7 +42,8 @@ typedef struct {
 bool scanner_init(void);
 // Worker only. Streams previews and decodes one frame per capture request.
 // Stops on successful decoding, camera failure or epoch invalidation.
-scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, totp_account_t *account);
+scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, void *output,
+    size_t output_size, qr_payload_parser_t parse);
 // Main task only. Request one capture for the current, ready scan epoch.
 bool scanner_request_capture(app_epoch_t epoch);
 // Main task only. Queue the latest sensor settings for the current scan.

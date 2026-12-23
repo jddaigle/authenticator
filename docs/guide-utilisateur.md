@@ -27,6 +27,16 @@ Le nom du coffre apparaît en haut de la liste, par exemple **Vault: Personal**.
 Fais défiler jusqu’en bas des comptes pour atteindre **Settings**, **Lock**,
 **Edit** et **Scan QR**.
 
+## Récupérer ton coffre
+
+Sur l’écran du PIN ou sur un ESP32 de remplacement avec ta MicroSD insérée,
+appuie sur **Recover vault**. Saisis les 52 caractères de ta clé et appuie
+sur **Done**, ou appuie sur **Scan recovery QR** et utilise le déclencheur
+blanc. Les caractères s’affichent pendant la saisie. Choisis ensuite et
+confirme un nouveau PIN à six chiffres. Tu gardes tes comptes et ta clé de récupération. Le coffre
+actuel s’ouvre sur un seul ESP32 autorisé. Une sauvegarde antérieure conserve
+ses anciens accès.
+
 ## Ajouter un compte
 
 1. Sur le service à configurer, ouvre l’écran d’activation de la double

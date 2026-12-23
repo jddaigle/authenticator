@@ -3,7 +3,8 @@
 The firmware supports scanning a TOTP setup QR from the OV5640 fitted to
 the Waveshare ESP32-S3-Touch-LCD-3.5B-C kit. The bare Type B provides the
 same camera connector. The camera is optional, and manual entry remains
-available. OV2640 and recovery-key QR registration remain deferred.
+available. The recovery screen uses the same shutter to scan a saved vault
+recovery QR. OV2640 support remains deferred.
 
 ## Board verification
 

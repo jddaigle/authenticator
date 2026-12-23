@@ -1,6 +1,6 @@
+#include "quirc.h"
 #include "scanner.h"
 #include "board_camera.h"
-#include "qr_account.h"
 #include "vault_crypto.h"
 
 #include "esp_heap_caps.h"
@@ -169,16 +169,16 @@ void scanner_clear_preview(void)
     }
 }
 
-scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, totp_account_t *account)
+scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, void *output,
+    size_t output_size, qr_payload_parser_t parse)
 {
-    totp_account_clear(account);
-    if (!mutex || !job || !account || !app_workers_job_is_current(job)) return SCANNER_CANCELLED;
+    vault_crypto_clear(output, output_size);
+    if (!mutex || !job || !output || !parse || !app_workers_job_is_current(job)) return SCANNER_CANCELLED;
     scanner_result_t result = SCANNER_FAILED;
     struct quirc *decoder = NULL;
     struct quirc_code *code = NULL;
     struct quirc_data *data = NULL;
     uint8_t *image = NULL;
-    totp_account_t found = {0};
     unsigned frames = 0, captures = 0;
     uint64_t decode_total = 0;
     size_t min_internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -217,14 +217,14 @@ scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, totp_account_
         bool capture = publish_preview(job, image, image_bytes);
         if (capture && app_workers_job_is_current(job)) {
             uint64_t decode_start = time_ms();
-            qr_account_result_t decoded = qr_account_decode(decoder, code, data, image, image_bytes, &found);
+            qr_account_result_t decoded = qr_payload_decode(decoder, code, data, image, image_bytes,
+                                                            output, output_size, parse);
             unsigned duration = (unsigned)(time_ms() - decode_start);
             decode_total += duration;
             captures++;
             ESP_LOGI(TAG, "%ux%u capture %u: decode %u ms, status %d",
                      (unsigned)width, (unsigned)height, captures, duration, (int)decoded);
             if (decoded == QR_ACCOUNT_VALID) {
-                *account = found;
                 result = SCANNER_FOUND;
                 break;
             }
@@ -232,7 +232,6 @@ scanner_result_t scanner_run(const app_work_job_t *job, bool qvga, totp_account_
             if (decoded == QR_ACCOUNT_UNREADABLE) status = SCANNER_UNREADABLE_QR;
             else if (decoded == QR_ACCOUNT_INVALID) status = SCANNER_INVALID_QR;
             else if (decoded == QR_ACCOUNT_MULTIPLE) status = SCANNER_MULTIPLE_QR;
-            totp_account_clear(&found);
             publish_result(job, status, duration);
         }
         size_t internal = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -269,10 +268,9 @@ done:
         vault_crypto_clear(image, image_bytes);
         free(image);
     }
-    totp_account_clear(&found);
     scanner_clear_preview();
     if (!app_workers_job_is_current(job)) result = SCANNER_CANCELLED;
-    if (result != SCANNER_FOUND) totp_account_clear(account);
+    if (result != SCANNER_FOUND) vault_crypto_clear(output, output_size);
     ESP_LOGI(TAG, "%ux%u scan: %u frames, %u captures, %llu ms, average decode %u ms, status %d",
              (unsigned)width, (unsigned)height, frames, captures, (unsigned long long)(time_ms() - start),
              captures ? (unsigned)(decode_total / captures) : 0, (int)result);

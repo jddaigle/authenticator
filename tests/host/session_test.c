@@ -209,8 +209,11 @@ static void test_recovery_and_pin_change(void)
     expect_no_access(&test);
 
     action(&test, APP_EVENT_CLOCK_VALID);
-    action(&test, APP_EVENT_START_RECOVERY_MANUAL);
+    assert(action(&test, APP_EVENT_START_RECOVERY_SCAN) & APP_EFFECT_SCAN_RECOVERY);
+    expect(&test, APP_STATE_RECOVERY_SCAN);
+    worker_result(&test, APP_EVENT_RECOVERY_QR_ACCEPTED);
     expect(&test, APP_STATE_RECOVERY_MANUAL);
+    expect_no_access(&test);
     assert(action(&test, APP_EVENT_SUBMIT_RECOVERY_KEY) & APP_EFFECT_VERIFY_RECOVERY);
     expect(&test, APP_STATE_RECOVERING);
     worker_result(&test, APP_EVENT_RECOVERY_VERIFIED);

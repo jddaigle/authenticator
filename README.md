@@ -118,6 +118,10 @@ protected HMAC root. For a disposable test card on an unprovisioned device,
 use the explicit test-root variant documented in [collection setup](docs/collection-setup.md).
 No eFuses are programmed by this firmware.
 
+Use **Recover vault** with the saved QR or 52-character key to reset a PIN
+or transfer the vault to a replacement ESP32. The current vault keeps one
+authorized device and the same accounts. See [vault recovery](docs/collection-setup.md#recover-an-existing-vault-13).
+
 ### TOTP accounts
 
 After PIN unlock, select **Scan QR → Manual entry** to provide the issuer,
@@ -230,13 +234,12 @@ development layout with no OTA slots or secret partition.
 - `components/scanner/` handles grayscale preview and bounded QR decoding on the camera worker. See [camera](docs/camera.md).
 - `components/totp/` implements strict account provisioning and RFC TOTP generation.
 - `components/crypto/` provides AES-GCM, key derivation, entropy and device HMAC adapters. See [cryptography](docs/crypto.md).
-- `components/collection/` coordinates setup, unlock, recovery display and worker-owned buffers. See [collection setup](docs/collection-setup.md).
+- `components/collection/` coordinates setup, unlock, recovery and worker-owned buffers. See [collection setup](docs/collection-setup.md).
 - `components/vault/` implements the authenticated V1 snapshot codec, device and recovery slots, and encrypted account payload. See [vault format](docs/vault-format.md).
 
 The following features are **design work only** and require separate review.
 
-- Integrate recovery-key import and explicit backup confirmation with verified MicroSD transactions.
-- Implement recovery-key import and device access replacement procedures.
+- Add an explicit backup confirmation flow for interrupted MicroSD transactions.
 - Design authenticated time synchronization and evaluate offline RTC drift
   and clock trust before showing codes.
 - Plan ESP32 secure boot and flash encryption for production only.

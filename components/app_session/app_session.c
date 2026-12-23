@@ -303,7 +303,7 @@ static app_effects_t worker_result(app_session_t *session, app_event_t event, ui
         break;
     case APP_EVENT_RECOVERY_QR_ACCEPTED:
         if (session->state == APP_STATE_RECOVERY_SCAN) {
-            return enter(session, APP_STATE_RECOVERING) | APP_EFFECT_VERIFY_RECOVERY;
+            return enter(session, APP_STATE_RECOVERY_MANUAL) | APP_EFFECT_CLEAR_INPUT;
         }
         break;
     case APP_EVENT_RECOVERY_VERIFIED:

@@ -69,3 +69,18 @@ static inline void ui_numeric_keypad(lv_obj_t *parent, lv_event_cb_t clicked)
         }
     }
 }
+
+static inline void ui_base32_keypad(lv_obj_t *parent, lv_event_cb_t clicked, lv_coord_t height)
+{
+    static const char *const keys[] = {
+        "A","B","C","D","E","F","G","H","\n",
+        "I","J","K","L","M","N","O","P","\n",
+        "Q","R","S","T","U","V","W","X","\n",
+        "Y","Z","2","3","4","5","6","7","\n",
+        "Delete","Done",""
+    };
+    lv_obj_t *matrix = lv_btnmatrix_create(parent);
+    lv_obj_set_size(matrix, LV_PCT(100), height);
+    lv_btnmatrix_set_map(matrix, (const char **)keys);
+    lv_obj_add_event_cb(matrix, clicked, LV_EVENT_VALUE_CHANGED, NULL);
+}

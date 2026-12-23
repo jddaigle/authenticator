@@ -1,4 +1,6 @@
+#include "quirc.h"
 #include "qr_account.h"
+#include "collection.h"
 #include "scanner_image.h"
 #include "qrcodegen.h"
 #include <assert.h>
@@ -75,10 +77,23 @@ int main(int argc, char **argv)
         render(image, width, height, "https://example.invalid/", width / 2, height / 2, 4, false);
         assert(qr_account_decode(decoder, code, data, image, length, &account) == QR_ACCOUNT_INVALID);
         assert(!account.secret_length && !account.account[0]);
+        uint8_t key[VAULT_KEY_BYTES] = {1, 2, 3};
+        uint8_t vault_id[VAULT_ID_BYTES] = {4, 5, 6};
+        char text[COLLECTION_GROUPED_CHARS + 1], uri[COLLECTION_RECOVERY_URI_MAX];
+        collection_encode_recovery(key, vault_id, text, uri);
         memset(image, 255, length);
-        render(image, width, height, "totpvault-recovery:v1:0123456789abcdef0123456789abcdef:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-               width / 2, height / 2, 3, false);
+        render(image, width, height, uri, width / 2, height / 2, 3, false);
         assert(qr_account_decode(decoder, code, data, image, length, &account) == QR_ACCOUNT_INVALID);
+        collection_recovery_credential_t recovery;
+        assert(qr_payload_decode(decoder, code, data, image, length, &recovery, sizeof(recovery),
+                                 collection_parse_recovery_qr) == QR_ACCOUNT_VALID);
+        assert(recovery.has_id && !memcmp(recovery.id, vault_id, sizeof(vault_id)) &&
+               !memcmp(recovery.key, key, sizeof(key)));
+        memset(image, 255, length);
+        render(image, width, height, "otpauth://totp/Test?secret=JBSWY3DP", width / 2, height / 2, 4, false);
+        assert(qr_payload_decode(decoder, code, data, image, length, &recovery, sizeof(recovery),
+                                 collection_parse_recovery_qr) == QR_ACCOUNT_INVALID);
+        assert(!recovery.has_id);
         memset(image, 255, length);
         render(image, width, height, "otpauth://totp/Test?secret=BAD!", width / 2, height / 2, 4, false);
         assert(qr_account_decode(decoder, code, data, image, length, &account) == QR_ACCOUNT_INVALID);

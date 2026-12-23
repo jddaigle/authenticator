@@ -23,6 +23,15 @@ The vault name appears above the account list, for example **Vault: Personal**.
 Scroll below the accounts to reach **Settings**, **Lock**, **Edit**, and
 **Scan QR**.
 
+## Recover your vault
+
+On the PIN screen or on a replacement ESP32 with your MicroSD inserted,
+tap **Recover vault**. Enter the 52 characters from your saved key and tap
+**Done**, or tap **Scan recovery QR** and press the white shutter button.
+Then enter and confirm a new six-digit PIN. Recovery keeps the
+same accounts and key. The current vault opens on a single enrolled ESP32.
+A backup made before recovery still has its previous access settings.
+
 ## Add an account
 
 1. On the service you’re setting up, enable app-based two-factor
