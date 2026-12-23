@@ -195,14 +195,21 @@ and account names (`test1@example.test` through `test8@example.test`):
 All eight PNGs were decoded with the pinned quirc library and the issuer
 and account fields matched the generated payloads.
 
-A successful scan should lead to the confirmation page before changing
-the encrypted vault. Record actual VGA/QVGA measurements and scanning
-distances after testing on the device.
+A successful account scan leads to the confirmation page before changing
+the encrypted vault.
+
+## OV5640 validation results
 
 Test report: the real-image QR decoder suite and all existing host regression
 suites passed. Both protected-root and test-root ESP-IDF 5.5.7 firmware builds
 passed, each with 82% of the application partition free. The serial log
 confirmed the OV5640 sensor was detected. The operator reported a sharp
 preview and successful QR scanning after the decoder retry improvements
-were flashed. Individual VGA/QVGA comparisons, scanning distances, lighting
-and cancellation/removal benchmark results were not recorded.
+were flashed.
+
+The project owner subsequently confirmed that the camera checklist in
+[#7](https://github.com/jddaigle/authenticator/issues/7) was tested and
+worked on the device. This covers the VGA/QVGA preview and shutter, account
+and recovery QR scanning, manual fallback, cancellation and card removal.
+Exact frame rates, decode times, memory readings, distances and lighting
+conditions were not supplied with the confirmation.
