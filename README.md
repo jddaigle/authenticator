@@ -6,6 +6,30 @@ test card and keep real credentials off the device.
 
 [User guide](docs/user-guide.md) · [Security and production provisioning](SECURITY.md)
 
+## Current security configuration
+
+Keep the ESP32-S3 in its current configuration. **Do not program any
+additional eFuses or flash the opt-in production profile onto this board.**
+Use the regular or Test root build for development to preserve USB flashing
+and JTAG debugging.
+
+| Protection | Current status |
+| --- | --- |
+| Device HMAC key | A unique key is already programmed in `BLOCK_KEY0` as `HMAC_UP`. Read and write protection were verified. The regular firmware uses it for device-bound PIN unlock. The Test root build uses a public test key and is for disposable test data. |
+| MicroSD vault | The firmware encrypts and authenticates vault snapshots, including the backup. The recovery key can reset the PIN or transfer access to another ESP32. |
+| Secure Boot | Disabled at the last successful hardware check. |
+| Flash and NVS encryption | Flash encryption was off at the last successful hardware check. The regular and Test root builds leave NVS encryption off. The separate production profile enables Release flash encryption, encrypted NVS and secure ROM download mode. Booting that profile would make permanent changes. |
+| Signed firmware updates | MicroSD installation and automatic fallback are planned. This update path uses a signed image and two application slots and can be tested without programming eFuses. Hardware anti-rollback remains outside the current scope. |
+
+See [VALIDATION.md](VALIDATION.md#production-profile-15) for the recorded
+hardware check and [SECURITY.md](SECURITY.md) for the security design.
+
+The regular firmware **v0.2.0**, built on **2026-12-28 at 20:35:07 UTC**,
+was flashed over Windows COM6. Esptool verified the bootloader, partition
+table and application writes. In **Settings → System**, the expected
+status is **Protected HMAC**, **Flash encryption: Off** and **Secure Boot: Off**.
+PIN unlock on this build still needs an on-device check.
+
 ## Build on Linux or WSL
 
 Validated with Ubuntu 24.04, Git 2.43, Python 3.12, CMake 3.31.10, Ninja
@@ -55,10 +79,11 @@ for source paths.
 
 ## Flash and verify
 
-Flashing replaces the firmware and partition table. Back up anything
-needed from the board first, and connect its native USB-C port with a data cable.
+The development flash procedures below replace the firmware and partition
+table. Back up anything needed from the board first, and connect its native
+USB-C port with a data cable.
 
-### Flash from VS Code in WSL through Windows COM6
+### Flash the Test root build from VS Code in WSL through Windows COM6
 
 1. Set up `build-test-root/sdkconfig` using the [test-root build instructions](docs/collection-setup.md#device-identity-and-test-mode).
    This build is for disposable test cards. If Windows Python is installed but
@@ -80,7 +105,7 @@ needed from the board first, and connect its native USB-C port with a data cable
    terminal. The board restarts. Open **Settings → System** to check the
    firmware build timestamp.
 
-### Flash and monitor from Linux
+### Flash the regular build from Linux
 
 Use this path when Linux owns the serial port. In WSL this requires attaching
 the device to WSL. Substitute the actual port for `/dev/ttyACM0`.
@@ -112,11 +137,11 @@ The media monitor polls every 250 ms with a responsive card and every second wit
 
 ### Collection setup and login
 
-The firmware now opens the authenticator screen. Select **Settings** to
-access the hardware tests below. The normal build requires the configured
+The firmware opens the authenticator screen. Select **Settings** to
+access the hardware tests. The normal build requires the configured
 protected HMAC root. For a disposable test card on an unprovisioned device,
 use the explicit test-root variant documented in [collection setup](docs/collection-setup.md).
-No eFuses are programmed by this firmware.
+Neither the normal build nor the Test root build programs eFuses.
 
 Use **Recover vault** with the saved QR or 52-character key to reset a PIN
 or transfer the vault to a replacement ESP32. The current vault keeps one
@@ -242,6 +267,5 @@ The following features are **design work only** and require separate review.
 - Add an explicit backup confirmation flow for interrupted MicroSD transactions.
 - Design authenticated time synchronization and evaluate offline RTC drift
   and clock trust before showing codes.
-- Plan Secure Boot signing and release recovery before enabling it on a device.
-  Flash encryption is available through the opt-in production profile in
-  [SECURITY.md](SECURITY.md). Development builds leave both disabled.
+- Add signed firmware installation from MicroSD with automatic fallback.
+  Keep permanent hardware security changes outside the current scope.
